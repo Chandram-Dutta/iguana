@@ -104,6 +104,7 @@ final class StatusItemControllerTests: ScenarioTestCase {
         XCTAssertTrue(mac.wm.paused)
         XCTAssertTrue(titles().contains("Resume Tiling"))
         XCTAssertFalse(titles().contains("Pause Tiling"))
+        XCTAssertFalse(titles().contains("Balance Windows"), "it would do nothing while tiling is paused")
         try choose("Resume Tiling")
         XCTAssertFalse(mac.wm.paused)
         XCTAssertTrue(ran.isEmpty, "the pause is the real windows' own, even with the tour on screen")
@@ -278,6 +279,44 @@ final class StatusItemControllerTests: ScenarioTestCase {
         mac.settle()
         XCTAssertEqual(controller.face().slots.map(\.number), [1, 3])
         XCTAssertEqual(controller.face().activeDesk, 3)
+    }
+
+    func testTheNumberFollowsTheSpaceBeforeTheWindowManagerHasLooked() {
+        restart(config: "[menu-bar]\ndesktops = \"occupied\"\n", desktops: 3)
+        let app = mac.system.launch("Terminal")
+        mac.system.open(app)
+        mac.settle()
+        XCTAssertEqual(controller.face().accessibilityTitle, "Iguana, desktop 1")
+
+        // The Space has changed and nothing else has happened yet: this is what the item
+        // draws when the system says so.
+        mac.system.showDesktop(3)
+        XCTAssertEqual(mac.wm.displays[0].spaceIndex, 1, "the window manager has not looked")
+        let face = controller.face()
+        XCTAssertEqual(face.accessibilityTitle, "Iguana, desktop 3")
+        XCTAssertEqual(face.activeDesk, 3)
+        XCTAssertEqual(face.slots.map(\.number), [1, 3], "desktop 1 keeps its window, and the desktop in use is in the row")
+
+        mac.settle()
+        XCTAssertEqual(controller.face().accessibilityTitle, "Iguana, desktop 3")
+        XCTAssertEqual(controller.face().slots.map(\.number), [1, 3])
+    }
+
+    func testTheNumberIsTheOneMissionControlGivesTheDesktopInUse() {
+        // Desktops are counted across the displays: the second display's first is desktop 2.
+        let studio = mac.system.addDisplay("Studio Display", frame: CGRect(x: 1440, y: 0, width: 2560, height: 1440), desktops: 2)
+        mac.settle()
+        mac.system.open(mac.system.launch("Notes"), frame: CGRect(x: 1700, y: 300, width: 600, height: 400))
+        mac.settle()
+        XCTAssertEqual(controller.face().accessibilityTitle, "Iguana, desktop 2", "the desktop the focused window is on")
+        XCTAssertEqual(controller.face().activeDesk, 2)
+
+        // A fullscreen Space is not a desktop and has no number.
+        mac.system.pointerLocation = CGPoint(x: 2000, y: 700)
+        mac.system.show(mac.system.addFullscreenSpace(to: studio), on: studio)
+        mac.settle()
+        XCTAssertEqual(controller.face().accessibilityTitle, "Iguana")
+        XCTAssertNil(controller.face().activeDesk)
     }
 
     func testAnItemThatIsNotInTheMenuBarIsLeftAlone() {

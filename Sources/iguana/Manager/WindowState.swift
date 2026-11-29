@@ -20,6 +20,11 @@ final class WindowState {
     /// little smaller. Nil until Iguana has put the window somewhere and heard what came of it.
     var rest: (asked: CGRect, size: CGSize)?
 
+    /// Whether the app has been asked to say when this window closes. A window can be seen
+    /// before its app can be observed, and is then asked about again each time the app's
+    /// windows are listed, until the asking takes. Without it a closed window keeps its tile.
+    var watchedForClosing = false
+
     var floating: Bool { userFloat ?? ruleFloat }
 
     init(id: CGWindowID, pid: pid_t, element: UIElement, tileable: Bool) {

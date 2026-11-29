@@ -179,4 +179,25 @@ final class TilingLifecycleTests: ScenarioTestCase {
         XCTAssertEqual(mac.tiles.count, 2, "asked again until it could be observed, then looked at again")
         XCTAssertNotNil(mac.tiles[second.id])
     }
+
+    func testAWindowWhoseAppWasTooBusyToBeAskedIsStillNoticedWhenItCloses() {
+        let slow = mac.system.launch("Slow")
+        // The app is known, but too busy to take a request about the window it opens now.
+        slow.readyToBeObserved = false
+        let first = mac.system.open(slow)
+        let other = mac.system.open(mac.system.launch("Notes"))
+        mac.settle()
+        XCTAssertEqual(mac.tiles.count, 2)
+
+        // It answers again. The next thing it says about its windows has them listed again,
+        // and the request that did not take is made once more.
+        slow.readyToBeObserved = true
+        mac.system.click(first)
+        mac.settle()
+        mac.system.close(first)
+        mac.settle()
+
+        XCTAssertEqual(mac.tiles.keys.sorted(), [other.id], "its closing was heard, though the first request to hear of it failed")
+        XCTAssertFrame(other.rect, mac.usable(), "and the window that is left has the room")
+    }
 }

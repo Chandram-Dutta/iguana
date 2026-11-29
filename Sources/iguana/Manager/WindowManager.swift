@@ -54,7 +54,12 @@ final class WindowManager {
     var slots: [CGWindowID: CGRect] = [:]
     /// What was actually applied (differs from `slots` for a zoomed window).
     var lastFrames: [CGWindowID: CGRect] = [:]
-    var lastVisible = Set<CGWindowID>()
+    var lastVisible = Set<CGWindowID>() {
+        // Only `refresh` sets this, when it has just laid out the desktops being shown.
+        didSet { noteLayout() }
+    }
+    /// What the last layout found of the desktops, for the menu bar's pictures of them.
+    var desktopMemory = DesktopMemory()
     /// Every window the system had at the last refresh, on any Space.
     var lastExisting = Set<CGWindowID>()
     private(set) var displays: [DisplayInfo] = []

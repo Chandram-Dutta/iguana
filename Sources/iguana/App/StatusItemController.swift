@@ -61,6 +61,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
         statusMenu.delegate = self
         statusItem = item
+        // The window manager looks at a new Space a moment after it comes on screen, and tells
+        // when it has. The number should not wait for that: it is drawn the moment the Space
+        // changes, with the desktop as it was left, and again when the window manager has looked.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.update()
+        }
 
         // A click in the drawing closes the menu first, then does what was asked.
         deskModel.onFocus = { [weak self] id in
@@ -117,8 +123,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let all = trusted ? wm.desks().desks : []
         let active = all.first { $0.isActive }
         let aspect = active.map { $0.screen.width / max($0.screen.height, 1) } ?? 1.6
+        // The number of the desktop that is drawn as the one in use, so that the number and the
+        // drawing come from one look at the displays and cannot be of two desktops.
+        let number = active.map { "\($0.number)" } ?? ""
         // The number is drawn into the picture, so that it sits on one line with the drawing.
-        let label = trusted ? StatusIcon.label(desktop: wm.menuBarTitle, mode: wm.mode) : "needs permission"
+        let label = trusted ? StatusIcon.label(desktop: number, mode: wm.mode) : "needs permission"
         let image: NSImage
         var slots: [StatusIcon.Slot] = []
 
@@ -145,7 +154,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             image = StatusIcon.image(state, aspect: aspect, label: label)
         }
         let mode = wm.mode == Config.defaultMode ? "" : ", \(wm.mode) mode"
-        let desktop = wm.menuBarTitle.isEmpty ? "" : ", desktop \(wm.menuBarTitle)"
+        let desktop = number.isEmpty ? "" : ", desktop \(number)"
         return Face(image: image, slots: slots, activeDesk: active?.number,
                     accessibilityTitle: trusted ? "Iguana\(desktop)\(mode)" : "Iguana needs permission")
     }
@@ -196,7 +205,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             add("Open Accessibility Settings…", #selector(openAccessibilitySettings))
         } else {
             add(wm.paused ? "Resume Tiling" : "Pause Tiling", #selector(togglePause))
-            add("Balance Windows", #selector(balance))
+            // A layout is not changed while tiling is paused, so there is nothing to balance.
+            if !wm.paused { add("Balance Windows", #selector(balance)) }
         }
         menu.addItem(.separator())
         let problems = wm.configWarnings + shortcutProblems()

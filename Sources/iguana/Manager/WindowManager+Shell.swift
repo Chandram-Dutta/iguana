@@ -22,7 +22,8 @@ extension WindowManager {
         /// The desktop the user is on.
         let isActive: Bool
         let layout: NodeSnapshot
-        /// The windows to draw: those on screen for a desktop being shown, every living window otherwise.
+        /// The windows to draw: those on screen for a desktop being shown, and for any other
+        /// those that will be on screen when the user goes there, as far as that is known.
         let windows: Set<CGWindowID>
         let focused: CGWindowID?
         let screen: CGSize
@@ -30,18 +31,72 @@ extension WindowManager {
         let display: DisplayInfo
     }
 
+    /// What the last layout found of the desktops it laid out. A desktop that is not being
+    /// shown has nothing on screen to look at, and a window keeps its place in a layout while
+    /// it is in the Dock, so a picture of such a desktop is drawn from what is kept here.
+    struct DesktopMemory {
+        /// The layouts the last layout was of, one for each desktop that was being shown.
+        /// `lastVisible` speaks for these and for no other: the displays are read again
+        /// between two layouts, by every command, and may show another desktop by then.
+        var laidOut = Set<String>()
+        /// Windows that had a place in a layout and were not on screen when that layout was
+        /// last on screen, though their app was not hidden: in the Dock, on another Space, in
+        /// another stage, or a tab behind another in a layout an older Iguana saved. A window
+        /// leaves when it is seen on screen in a layout again.
+        var away = Set<CGWindowID>()
+    }
+
+    /// Remember what the layout that has just been made found. `lastVisible` calls this when
+    /// it is set, which only `refresh` does, after it has read the displays and laid them out.
+    func noteLayout() {
+        desktopMemory.laidOut = Set(displays.filter(\.isDesktop).map(\.treeKey))
+        for key in desktopMemory.laidOut {
+            for id in trees[key]?.windows ?? [] {
+                if lastVisible.contains(id) {
+                    desktopMemory.away.remove(id)
+                } else if windows[id].flatMap({ apps[$0.pid] })?.app.isHidden != true {
+                    // The windows of a hidden app are all off screen, so nothing is learned
+                    // about this one: what was known of it before the app was hidden stands.
+                    desktopMemory.away.insert(id)
+                }
+            }
+        }
+        desktopMemory.away.formIntersection(lastExisting)
+    }
+
+    /// Whether a window that has a place in the layout of `desktop` will be on screen when the
+    /// user goes there. Nothing is asked of its app: this runs each time the menu bar is drawn.
+    private func waits(_ id: CGWindowID, on desktop: Desktop, pid: pid_t?) -> Bool {
+        guard !desktopMemory.away.contains(id), pid.flatMap({ apps[$0] })?.app.isHidden != true else { return false }
+        // It may have been taken to another desktop, or have gone fullscreen, since it was seen
+        // here. The window server knows; when it does not say, the window is taken to be here.
+        let spaces = system.spaces(of: id)
+        return spaces.isEmpty || spaces.contains(desktop.id)
+    }
+
     /// Every desktop in Mission Control order, and which app each of their windows belongs to.
     func desks() -> (desks: [Desk], owners: [CGWindowID: pid_t]) {
+        // Nothing while the window manager has seen no display, as before tiling starts.
         guard !displays.isEmpty else { return ([], [:]) }
+        // The displays as they are now. `displays` is what the last look saw, and the Space
+        // changes a moment before the window manager looks again: the menu bar is drawn in
+        // that moment too, and has to say where the user is.
+        let shown = system.displays()
+        guard !shown.isEmpty else { return ([], [:]) }
         // Windows on other desktops are not on screen, but the system still lists them.
         let owners = system.windowOwners()
-        let active = activeDisplay ?? displays[0]
+        let active = activeDisplay.flatMap { a in shown.first { $0.uuid == a.uuid } } ?? shown[0]
         let list = system.desktops().map { desktop -> Desk in
-            let display = displays.first { $0.uuid == desktop.displayID || $0.managedID == desktop.displayID } ?? displays[0]
-            let tree = trees["\(desktop.key)|\(display.uuid)"]
+            let display = shown.first { $0.uuid == desktop.displayID || $0.managedID == desktop.displayID } ?? shown[0]
+            let key = "\(desktop.key)|\(display.uuid)"
+            let tree = trees[key]
             let showing = display.spaceKey == desktop.key
             let living = Set(tree?.windows ?? []).filter { owners[$0] != nil }
-            let drawn = showing ? living.intersection(lastVisible) : living
+            // What is on screen is known only of a desktop the last layout was of. One that has
+            // just come on screen is drawn as it was left until it has been laid out.
+            let drawn = showing && desktopMemory.laidOut.contains(key)
+                ? living.intersection(lastVisible)
+                : living.filter { waits($0, on: desktop, pid: owners[$0]) }
             let isActive = showing && display.uuid == active.uuid
             let focused = isActive ? (focusedWindow.flatMap { drawn.contains($0) ? $0 : nil } ?? tree?.focused) : tree?.focused
             return Desk(number: desktop.number, isActive: isActive, layout: tree?.snapshot ?? Tree().snapshot, windows: drawn,

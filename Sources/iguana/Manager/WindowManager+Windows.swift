@@ -12,6 +12,7 @@ extension WindowManager {
             if let known = windows[id] {
                 // A window can be reported before it has settled into its final role.
                 if !known.tileable { known.tileable = isTileable(el) }
+                if !known.watchedForClosing { known.watchedForClosing = state.observer?.watch(kAXUIElementDestroyedNotification, on: el) ?? false }
                 continue
             }
             // A window in native fullscreen cannot be resized. Pick it up when it comes back.
@@ -34,7 +35,7 @@ extension WindowManager {
             }
             windows[id] = w
             fresh.append(w)
-            state.observer?.watch(kAXUIElementDestroyedNotification, on: el)
+            w.watchedForClosing = state.observer?.watch(kAXUIElementDestroyedNotification, on: el) ?? false
         }
         refloat(fresh, app: state.app)
     }

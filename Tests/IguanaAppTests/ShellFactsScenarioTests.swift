@@ -118,17 +118,17 @@ final class ShellFactsScenarioTests: NamedWindowsTestCase {
         XCTAssertEqual(Tree(snapshot: desks[0].layout).windows, [docs.id, todo.id, zsh.id], "though it has its place in the layout")
         XCTAssertEqual(owners.keys.sorted(), [docs.id, todo.id])
 
-        // Of a desktop that is not being shown, nothing is on screen: every window it has is drawn.
+        // Of a desktop that is not being shown, nothing is on screen: it is drawn as it was left.
         mac.system.showDesktop(2)
         mac.settle()
         (desks, owners) = mac.wm.desks()
         XCTAssertEqual(desks.map(\.isActive), [false, true])
-        XCTAssertEqual(desks.map(\.windows), [[docs.id, todo.id, zsh.id], []])
-        XCTAssertEqual(owners.keys.sorted(), [docs.id, todo.id, zsh.id])
+        XCTAssertEqual(desks.map(\.windows), [[docs.id, todo.id], []], "the window in the Dock is in the Dock still")
+        XCTAssertEqual(owners.keys.sorted(), [docs.id, todo.id])
 
         // A window that has closed since is not.
         mac.system.close(docs)
-        XCTAssertEqual(mac.wm.desks().desks.map(\.windows), [[todo.id, zsh.id], []], "even before the next look")
+        XCTAssertEqual(mac.wm.desks().desks.map(\.windows), [[todo.id], []], "even before the next look")
     }
 
     func testTheMenuBarShowsTheNumberOfTheDesktopInUse() {
