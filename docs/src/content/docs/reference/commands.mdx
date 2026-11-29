@@ -868,8 +868,8 @@ has answered. That usually takes a moment, and never more than about ten seconds
 
 | Reply | When |
 | --- | --- |
-| `ok: Iguana 0.4.0 is the latest version` | Nothing newer has been released. The number is the version you are running. |
-| `ok: Iguana 0.4.1 is available at https://github.com/Chandram-Dutta/iguana/releases/tag/v0.4.1` | The newer version, and the address of its page. |
+| `ok: Iguana 0.4.1 is the latest version` | Nothing newer has been released. The number is the version you are running. |
+| `ok: Iguana 0.4.2 is available at https://github.com/Chandram-Dutta/iguana/releases/tag/v0.4.2` | The newer version, and the address of its page. |
 | `error: could not check for a newer version: …` | The check could not be made, and why: the Mac is offline, or GitHub did not answer as expected. |
 
 The command only asks: it downloads nothing and installs nothing. To install what it found,
@@ -1209,7 +1209,7 @@ Manager, what each display is showing, how many shortcuts are active, and the la
 it received with its answer.
 
 ```text
-Iguana 0.4.0: tiling
+Iguana 0.4.1: tiling
 config: /Users/you/.config/iguana/iguana.toml
 windows: 3 tiled on screen, 7 known, 5 apps watched
 refresh: 1,204 so far; median 6.2 ms, 95% under 19 ms, slowest 212 ms (enumerate)
@@ -1234,7 +1234,7 @@ a tenth more than was the case. The line is not there before the first refresh.
 When Iguana knows of a newer version of itself, one more line at the end says so:
 
 ```text
-update: Iguana 0.4.1 is available (https://github.com/Chandram-Dutta/iguana/releases/tag/v0.4.1)
+update: Iguana 0.4.2 is available (https://github.com/Chandram-Dutta/iguana/releases/tag/v0.4.2)
 ```
 
 The line is there after the [daily check](/reference/configuration/#check) or
@@ -1245,8 +1245,8 @@ While Iguana is installing that version, a line below it says what the install i
 says why instead, until Iguana quits:
 
 ```text
-update: installing Iguana 0.4.1 (downloading)
-update: Iguana 0.4.1 was not installed: the download failed (The Internet connection appears to be offline.)
+update: installing Iguana 0.4.2 (downloading)
+update: Iguana 0.4.2 was not installed: the download failed (The Internet connection appears to be offline.)
 ```
 
 With `--json`:
@@ -1332,7 +1332,7 @@ With `--json`:
   },
   "tourShowing" : false,
   "update" : null,
-  "version" : "0.4.0",
+  "version" : "0.4.1",
   "windows" : {
     "apps" : 5,
     "known" : 7,
@@ -1357,7 +1357,7 @@ With `--json`:
 | `tourShowing` | `true` while the welcome tour is on screen. |
 | `lastShortcut` | The last shortcut received: its `keys`, how many `secondsAgo`, and the `reply` it got. `null` when none has been received since Iguana started. |
 | `refreshTiming` | How long the refreshes have taken since Iguana started, in milliseconds. `count` is how many there were. Half took less than `medianMs` and 95 in 100 less than `p95Ms`. `slowestMs` is the slowest, and `slowestStage` the stage that took the longest in it. `stages` lists every stage with `totalMs`, all the time it has taken, the biggest first. The key is left out until there has been a refresh. |
-| `update` | A newer version of Iguana: its `version`, for example `"0.4.1"`, and the `url` of its page. While Iguana is installing it, `installing` is there too: `"downloading"`, `"checking"`, `"installing"` or `"restarting"`. If the last install of it stopped, `installStopped` says why. `null` when no newer version is known: there is none, Iguana has not looked yet, or [`updates.check`](/reference/configuration/#check) is `false`. |
+| `update` | A newer version of Iguana: its `version`, for example `"0.4.2"`, and the `url` of its page. While Iguana is installing it, `installing` is there too: `"downloading"`, `"checking"`, `"installing"` or `"restarting"`. If the last install of it stopped, `installStopped` says why. `null` when no newer version is known: there is none, Iguana has not looked yet, or [`updates.check`](/reference/configuration/#check) is `false`. |
 
 ### `subscribe`
 
