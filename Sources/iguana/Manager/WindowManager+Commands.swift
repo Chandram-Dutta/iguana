@@ -48,6 +48,18 @@ extension WindowManager {
             return "error: Iguana needs Accessibility permission (System Settings > Privacy & Security > Accessibility)"
         }
         if let window, windows[window] == nil { return "error: no window \(window)" }
+        // While tiling is paused no layout is applied. A change to one would be made unseen and
+        // show only when tiling is back, as windows jumping; and some of these resize or raise a
+        // window, which a pause promises not to do. So they refuse, and change nothing.
+        // What takes one window somewhere (`place`, `close`, `move-to-space`, `move-to-display`)
+        // is not here: the user sees it happen, as if they had moved that window by hand.
+        if paused {
+            switch command {
+            case .move, .join, .resize, .flip, .stack, .balance, .split, .arrange, .zoom, .float, .undo, .redo:
+                return "error: tiling is paused"
+            default: break
+            }
+        }
         switch command {
         case .focus(let dir): return focus(dir)
         case .focusWindow:

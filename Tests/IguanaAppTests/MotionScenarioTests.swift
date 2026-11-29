@@ -284,6 +284,31 @@ final class AdoptionScenarioTests: ScenarioTestCase {
         XCTAssertEqual(second.rect, wide)
     }
 
+    func testATabThatComesForwardLeavesTheZoomOfAnotherWindowAlone() {
+        let (first, notes, tab) = openTabbedTerminalAndNotes()
+        XCTAssertEqual(mac.run("zoom --window \(notes.id)"), "ok")
+        XCTAssertFrame(notes.rect, mac.usable())
+
+        // A tab that has been in front before. It has its window's tile: no window joined the layout.
+        select(first, insteadOf: tab)
+        mac.settle()
+        XCTAssertEqual(mac.tiles, [first.id: left])
+        XCTAssertFrame(notes.rect, mac.usable(), "still zoomed")
+
+        // A tab that is new.
+        let third = openTab(of: first, title: "ssh")
+        mac.settle()
+        XCTAssertEqual(mac.tiles, [third.id: left])
+        XCTAssertFrame(notes.rect, mac.usable(), "still zoomed")
+
+        // A window of the same app that is not a tab opens a tile, and that ends the zoom.
+        let window = mac.system.open(first.app, title: "top", frame: CGRect(x: 300, y: 200, width: 500, height: 400))
+        mac.settle()
+        XCTAssertEqual(mac.tiles.count, 3)
+        XCTAssertFrame(notes.rect, mac.tiles[notes.id] ?? .zero)
+        XCTAssertNotNil(mac.tiles[window.id])
+    }
+
     func testClosingTheTabInFrontLeavesItsPlaceToTheTabThatComesForward() {
         let (first, notes, second) = openTabbedTerminalAndNotes()
         let third = openTab(of: second, title: "ssh")

@@ -194,7 +194,7 @@ final class FloatRuleScenarioTests: ScenarioTestCase {
         XCTAssertEqual(mac.state(of: window), "tiled", "its title did not match when it opened")
 
         window.title = "Player"
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
 
         XCTAssertEqual(mac.state(of: window), "floating")
         XCTAssertTrue(mac.tiles.isEmpty)
@@ -573,7 +573,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         """)
         XCTAssertEqual(mac.tiles.count, 3, "reading the rule moved nothing")
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: 2 window(s) moved")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: 2 window(s) sent")
 
         XCTAssertEqual(inbox.spaces.union(message.spaces), [display.spaces[1].id])
         XCTAssertEqual(display.currentSpace.id, display.spaces[0].id, "the user stays on desktop 1")
@@ -581,7 +581,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         XCTAssertEqual(mac.tiles.keys.sorted(), [terminal.id])
         XCTAssertFrame(terminal.rect, builtIn, "what is left has the desktop to itself")
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move", "they are where their rule wants them")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent", "they are where their rule wants them")
     }
 
     func testAnOpenWindowIsMovedToItsDisplay() {
@@ -598,12 +598,12 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         """)
         XCTAssertEqual(mac.tiles.count, 2)
 
-        XCTAssertEqual(mac.wm.run(.applyRules), "ok: 1 window(s) moved")
+        XCTAssertEqual(mac.wm.run(.applyRules), "ok: 1 window(s) sent")
         mac.settle()
 
         XCTAssertFrame(mail.rect, studio)
         XCTAssertFrame(terminal.rect, builtIn)
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
     }
 
     func testItRefusesWhileTilingIsPaused() {
@@ -636,7 +636,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         display = 3
         """)
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
         XCTAssertEqual(mac.ruleLog, [
             "apply-rules: window \(mail.id) of Mail was not sent to desktop 5: there are only 1 desktops",
             "apply-rules: window \(notes.id) of Notes was not sent to display 3: no such display is connected",
@@ -658,7 +658,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         desktop = 2
         """)
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
         XCTAssertEqual(mac.ruleLog, ["apply-rules: this macOS can only take a window to another desktop by going there with it, so desktops in rules were not applied"])
         XCTAssertTrue(mac.system.pressed.isEmpty && mac.system.posted.isEmpty, "nothing was carried across by hand")
         XCTAssertEqual(mac.tiles.count, 2)
@@ -677,7 +677,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         desktop = 3
         """)
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
         XCTAssertEqual(mac.ruleLog, ["apply-rules: window \(mail.id) of Mail was not moved: the system did not move the window"])
         XCTAssertFrame(mail.rect, builtIn, "back on its own display")
         XCTAssertEqual(mail.spaces, [display.currentSpace.id])
@@ -700,7 +700,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         display = 2
         """)
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
         XCTAssertEqual(minimised.rect, before)
         XCTAssertEqual(elsewhere.rect, CGRect(x: 100, y: 100, width: 500, height: 400), "a window on a desktop that is not showing stays on it")
         XCTAssertTrue(mac.ruleLog.isEmpty)
@@ -718,7 +718,8 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         // The app has stopped letting the window be moved.
         mail.movable = false
 
-        XCTAssertEqual(mac.wm.run(.applyRules), "ok: 1 window(s) moved", "it was asked to go")
+        // The reply does not wait to see whether it arrives, so it only says what was done.
+        XCTAssertEqual(mac.wm.run(.applyRules), "ok: 1 window(s) sent", "it was asked to go")
         mac.scheduler.advance(by: 0.25)
         XCTAssertNil(mac.tiles[mail.id], "while it is waited for, no layout has it")
         XCTAssertTrue(mac.logged("did not move").isEmpty)
@@ -742,7 +743,7 @@ final class ApplyRulesScenarioTests: ScenarioTestCase {
         """)
         mail.movable = false
 
-        XCTAssertEqual(mac.run("apply-rules"), "ok: 1 window(s) moved")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: 1 window(s) sent")
         XCTAssertEqual(mac.logged("did not move").count, 1)
         XCTAssertEqual(mac.logged("did not move"), ["rule: window \(mail.id) did not move to display 1"])
     }

@@ -116,6 +116,9 @@ error: Iguana needs Accessibility permission (System Settings > Privacy & Securi
 Most of these act on the focused window and need it to be tiled. When it is not, they reply
 `error: the focused window is not tiled`.
 
+While tiling is [paused](#pause), the commands that change a layout change nothing and reply
+`error: tiling is paused`. [`pause`](#pause) says which they are.
+
 ### Acting on another window
 
 From the command line, `--window ID` makes a command act on the window with that id instead
@@ -210,6 +213,7 @@ layout it carries on to the display in that direction, if there is one.
 | `ok` | The window moved. |
 | `ok: already at the edge` | Nothing further that way, and no display there. |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `join`
 
@@ -227,6 +231,7 @@ neighbour is already a group, the window is added to the end of the group.
 | `ok` | The windows were joined. |
 | `ok: no neighbour in that direction` | |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `resize`
 
@@ -250,6 +255,7 @@ The words can come in either order: `resize width grow` is the same as `resize g
 | `ok` | The share changed. |
 | `ok: nothing to resize against` | There is no neighbour in that direction, for example with one window on the desktop. |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `flip`
 
@@ -265,6 +271,7 @@ Switches the container that holds the focused window between side-by-side and to
 | `ok` | The container was flipped. |
 | `error: cannot flip` | |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `stack`
 
@@ -284,6 +291,7 @@ says what the other commands do in a stack.
 | `ok: unstacked` | They are tiles again. |
 | `ok: no other window to stack with` | The focused window is the only one in the layout. |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `balance`
 
@@ -298,6 +306,7 @@ Gives every window on the focused window's desktop an equal share again. With
 | --- | --- |
 | `ok` | |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `split`
 
@@ -324,6 +333,7 @@ A new window next to a window in a [stack](#stack) joins the stack, whatever `sp
 | `ok: automatic` | `auto`. |
 | `ok: new windows join the stack this window is in` | The focused window is in a stack. Nothing is remembered. |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `arrange`
 
@@ -355,6 +365,7 @@ diagrams. With [`--window`](#acting-on-another-window), that window's desktop is
 | `ok` | The desktop was rearranged. |
 | `ok: nothing to arrange` | Fewer than two windows are on screen. `main` with one window replies `ok`. |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `float`
 
@@ -372,6 +383,7 @@ is. Tiling it again adds it to the layout like a newly opened window. See
 | `ok: tiled` | The window is tiled again. |
 | `error: no focused window` | |
 | `error: this window cannot be tiled` | It is a dialog, a sheet or a fixed-size window. |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `place`
 
@@ -403,6 +415,8 @@ Such a window still goes against the same edges: with `left` its left edge is on
 the area, with `bottom-right` its bottom-right corner is in that corner.
 
 `place` also works while tiling is [paused](#pause). It moves only the window you asked it to.
+A tiled window is floated first then too. The other windows take the room it had when tiling
+resumes.
 
 There are no default shortcuts for `place`.
 [Floating windows](/guides/floating-windows/#place-a-floating-window-from-the-keyboard) suggests
@@ -427,10 +441,21 @@ zoom
 Toggles the focused window filling the desktop, inside the outer gaps. The layout underneath
 is unchanged. One window per desktop can be zoomed.
 
+The zoom ends when a window joins the layout of that desktop: a window that opens there, one
+that is tiled again with [`float`](#float), or one that arrives from another desktop or
+display. The new window takes its tile, and the window that was zoomed is back on its own.
+[`arrange`](#arrange) ends the zoom too.
+
+What was in the layout already does not end it: the windows of the desktop when you come back
+to it, a window that returns from the Dock to the slot it kept, or a
+[native tab](/guides/stage-manager-fullscreen-tabs/#native-tabs) that comes forward in one of
+the other windows, on the tile of that window.
+
 | Reply | When |
 | --- | --- |
 | `ok` | |
 | `error: the focused window is not tiled` | |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `close`
 
@@ -479,6 +504,7 @@ unlike the layouts, they are not kept across a restart.
 | --- | --- |
 | `ok: undone` | The layout is back as it was before the change. |
 | `ok: nothing to undo` | There is no change left to take back on this desktop. |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ### `redo`
 
@@ -493,6 +519,7 @@ there is to redo.
 | --- | --- |
 | `ok: redone` | |
 | `ok: nothing to redo` | Nothing has been undone since the last change. |
+| `error: tiling is paused` | Tiling is [paused](#pause). Nothing was changed. |
 
 ## Apps
 
@@ -726,6 +753,25 @@ pause
 Toggles tiling. While paused, Iguana does not move or resize any window on its own, and the
 menu bar icon is a pause mark instead of a drawing of the desktop.
 
+No layout is applied during a pause, so the commands that change one are refused. They
+change nothing and reply `error: tiling is paused`:
+
+- `move`, `join`, `resize`, `flip`, `stack`, `balance`, `split` and `arrange`,
+- `zoom` and `float`,
+- `undo` and `redo`,
+- [`apply-rules`](#apply-rules).
+
+In a [chain](#chains) that reply ends the chain, as any error does. **Balance Windows** in the
+menu bar item's menu is `balance`, so it does nothing during a pause either.
+
+Every other command works as usual:
+
+- `focus`, `focus-app`, `focus-display`, `space` and `switcher` change the focus or the
+  desktop, not a layout.
+- `close`, [`place`](#place), `move-to-space` and `move-to-display` act on the one window you
+  name and move no other. The windows it leaves behind take its room when tiling resumes.
+- `reload`, `mode`, `settings`, `tour`, `update`, `quit` and the [reports](#reports).
+
 | Reply | When |
 | --- | --- |
 | `ok: paused` | |
@@ -772,8 +818,8 @@ shortcut.
 
 | Reply | When |
 | --- | --- |
-| `ok: N window(s) moved` | N windows went to the desktop or the display their rule names. |
-| `ok: nothing to move` | Every window is where its rule says, or no rule names a desktop or a display. |
+| `ok: N window(s) sent` | N windows were sent to the desktop or the display their rule names. The reply does not wait to see them arrive: a window that did not arrive has a line in the log. |
+| `ok: no window sent` | Every window is where its rule says, or no rule names a desktop or a display, or no window could be sent. The log says why a window could not be sent. |
 | `error: tiling is paused` | While tiling is paused no window is moved. |
 
 ### `settings`

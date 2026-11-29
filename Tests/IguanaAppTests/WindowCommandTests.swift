@@ -113,6 +113,98 @@ final class WindowCommandTests: LayoutCommandTestCase {
         XCTAssertEqual(mac.system.order.first?.id, w[0].id)
     }
 
+    func testAWindowThatOpensEndsTheZoom() {
+        let w = open(2)
+        mac.run("zoom")
+        XCTAssertFrame(w[1].rect, area)
+
+        // It opens on a tile of its own, in front. Left zoomed, the window behind it would fill
+        // the desktop while its own tile was halved unseen.
+        let third = open(1)[0]
+
+        let right = rows(1, 1, of: columns(1, 1)[1])
+        XCTAssertEqual(mac.tiles.count, 3, "no window is zoomed any more")
+        XCTAssertFrame(w[0].rect, columns(1, 1)[0])
+        XCTAssertFrame(w[1].rect, right[0], "the window that was zoomed is on its tile")
+        XCTAssertFrame(third.rect, right[1], "and the new one beside it, where it would have opened anyway")
+
+        // The zoom is over, not put off: closing the new window does not bring it back.
+        mac.system.close(third)
+        mac.settle()
+        XCTAssertFrame(w[1].rect, columns(1, 1)[1])
+        XCTAssertEqual(mac.run("zoom"), "ok")
+        XCTAssertFrame(w[1].rect, area, "and the next `zoom` zooms")
+    }
+
+    func testAFloatingWindowThatIsTiledAgainEndsTheZoom() {
+        let w = open(3)
+        mac.run("float --window \(w[0].id)")
+        mac.run("zoom")
+        XCTAssertFrame(w[2].rect, area)
+
+        // Tiled again, it takes a tile as a window that has just opened does.
+        XCTAssertEqual(mac.run("float --window \(w[0].id)"), "ok: tiled")
+
+        XCTAssertEqual(mac.tiles.count, 3)
+        XCTAssertFrame(w[2].rect, mac.tiles[w[2].id] ?? .zero)
+        XCTAssertLessThan(w[2].rect.height, area.height / 2 + 1)
+    }
+
+    func testOnlyAWindowThatJoinsTheLayoutEndsTheZoom() {
+        let display = mac.system.displayList[0]
+        mac.system.addDesktop(to: display)
+        let w = open(3)
+        mac.run("zoom")
+        let zoomed = w[2]
+        XCTAssertFrame(zoomed.rect, area)
+
+        // To another desktop and back: the same windows, in the layout they had.
+        mac.system.showDesktop(2)
+        mac.settle()
+        let elsewhere = open(1, of: "Notes")[0]
+        XCTAssertFrame(elsewhere.rect, area, "a window that opens on another desktop joins the layout there")
+        mac.system.showDesktop(1)
+        mac.settle()
+        XCTAssertFrame(zoomed.rect, area, "still zoomed")
+        XCTAssertEqual(mac.tiles.keys.sorted(), [w[0].id, w[1].id])
+
+        // Into the Dock and out again: the window had its place in the layout all along.
+        mac.system.minimise(w[0])
+        mac.settle()
+        XCTAssertFrame(zoomed.rect, area)
+        mac.system.unminimise(w[0])
+        mac.settle()
+        XCTAssertFrame(zoomed.rect, area, "still zoomed")
+        XCTAssertEqual(mac.tiles.keys.sorted(), [w[0].id, w[1].id])
+        XCTAssertFrame(w[0].rect, columns(1, 1)[0], "back on the tile it had")
+
+        // A window that floats takes no tile, so it changes nothing either.
+        mac.writeConfig("[[rule]]\napp = \"Calculator\"\nfloat = true\n")
+        let floating = open(1, of: "Calculator")[0]
+        XCTAssertNil(mac.tiles[floating.id])
+        XCTAssertFrame(zoomed.rect, area, "still zoomed")
+    }
+
+    func testAWindowOnEveryDesktopLeavesAZoomAloneWhenItsDesktopIsShownAgain() {
+        let display = mac.system.displayList[0]
+        let second = mac.system.addDesktop(to: display)
+        let w = open(3)
+        // Assigned to all desktops in the Dock. It joins the layout of whichever desktop is
+        // shown, each time it is shown, and is no new window on any of them.
+        w[0].spaces = [display.spaces[0].id, second.id]
+        mac.run("zoom")
+        XCTAssertFrame(w[2].rect, area)
+
+        mac.system.showDesktop(2)
+        mac.settle()
+        XCTAssertEqual(mac.tiles.keys.sorted(), [w[0].id], "it has the second desktop to itself")
+        mac.system.showDesktop(1)
+        mac.settle()
+
+        XCTAssertFrame(w[2].rect, area, "still zoomed")
+        XCTAssertEqual(mac.tiles.keys.sorted(), [w[0].id, w[1].id], "and it has a tile here again")
+    }
+
     // MARK: float
 
     func testFloatTakesAWindowOutOfTheLayoutAndPutsItBack() {

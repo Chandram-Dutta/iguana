@@ -423,7 +423,7 @@ final class PersistenceScenarioTests: SavedLayoutTestCase {
         XCTAssertEqual(saved?.tiled, [sums.id], "and it is still in the file for the next time")
 
         // Reading the rules again leaves it tiled, as it does in the run that tiled it.
-        XCTAssertEqual(mac.run("apply-rules"), "ok: nothing to move")
+        XCTAssertEqual(mac.run("apply-rules"), "ok: no window sent")
         XCTAssertEqual(mac.tiles.keys.sorted(), [docs.id, sums.id])
 
         // Floated by hand again, it is no longer kept as tiled.

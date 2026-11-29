@@ -68,12 +68,16 @@ extension WindowManager {
     /// `apply-rules`: what the rules say, done now to the windows that are open. Otherwise a rule
     /// only sends a window as it opens. Each standard window goes to the desktop or the display
     /// its rule names, by the same routes as a new one, and the user stays where they are.
+    ///
+    /// The reply counts the windows that were sent, not the ones that arrived. A window sent to a
+    /// display is only seen there a moment later (`pollTransit`), and the reply does not wait:
+    /// one that never arrives is named in the log.
     func applyRules() -> String {
         guard !paused else { return "error: tiling is paused" }
         applyFloatRules()
         let snap = system.snapshot()
         let desktops = system.desktops()
-        var moved = 0, cannotStay = false
+        var sent = 0, cannotStay = false
         for w in windows.values.sorted(by: { $0.id < $1.id }) {
             guard let app = apps[w.pid]?.app, let rule = rule(for: w, app: app), rule.desktop != nil || rule.display != nil,
                   w.tileable, w.element.bool(kAXMinimizedAttribute) != true, w.element.bool("AXFullScreen") != true,
@@ -104,11 +108,11 @@ extension WindowManager {
                 case .leave: break
                 }
             }
-            if reply == "ok" { moved += 1 }
+            if reply == "ok" { sent += 1 }
             if reply.hasPrefix("error: ") { Log.write("apply-rules: \(window) was not moved: \(reply.dropFirst(7))") }
         }
         if cannotStay { Log.write("apply-rules: this macOS can only take a window to another desktop by going there with it, so desktops in rules were not applied") }
         refresh()
-        return moved == 0 ? "ok: nothing to move" : "ok: \(moved) window(s) moved"
+        return sent == 0 ? "ok: no window sent" : "ok: \(sent) window(s) sent"
     }
 }

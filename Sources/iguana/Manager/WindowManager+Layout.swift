@@ -67,7 +67,13 @@ extension WindowManager {
                 trees[key] = tree
             }
             for w in here where !tree.contains(w.id) {
-                adopt(w, into: tree, key: key, visible: ids, usable: usable, gap: gap)
+                // A window that takes a tile of its own is in front of a zoomed window on that
+                // tile, and the zoomed window's own tile shrinks behind it unseen. So the zoom
+                // ends, as `arrange` ends it. A tab that comes forward takes no tile. A window
+                // assigned to all desktops takes one each time a desktop is shown again, and is
+                // no new window there: it leaves the zoom alone.
+                let tiled = adopt(w, into: tree, key: key, visible: ids, usable: usable, gap: gap)
+                if tiled, system.spaces(of: w.id).count < 2 { zoomed[key] = nil }
             }
             if let z = zoomed[key], !ids.contains(z) { zoomed[key] = nil }
             // A minimum remembered from the last run is checked the first time it would shape a layout.
@@ -85,7 +91,10 @@ extension WindowManager {
         return (frames, allSlots)
     }
 
-    func adopt(_ w: WindowState, into tree: Tree, key: String, visible: Set<CGWindowID>, usable: CGRect, gap: Double) {
+    /// The answer tells a window that was given a tile of its own (true) from a tab that took
+    /// over the tile of its window (false). Only the first changes the layout around it.
+    @discardableResult
+    func adopt(_ w: WindowState, into tree: Tree, key: String, visible: Set<CGWindowID>, usable: CGRect, gap: Double) -> Bool {
         for (k, other) in trees where k != key { other.remove(w.id) }
         justAdopted.insert(w.id)
         splitHints[w.id] = nil
@@ -97,7 +106,7 @@ extension WindowManager {
         let known = tree.inFront(of: w.id).flatMap { visible.contains($0) ? nil : $0 }
         if let twin = known ?? tree.windows.first(where: { lastVisible.contains($0) && !visible.contains($0) && windows[$0]?.pid == w.pid }) {
             tree.insert(w.id, after: twin, sameSlot: true)
-            return
+            return false
         }
 
         let preferred = [tree.focused, focusedWindow].compactMap { $0 }
@@ -112,6 +121,7 @@ extension WindowManager {
         }
         tree.insert(w.id, after: anchor, split: split)
         tree.focused = w.id
+        return true
     }
 
     /// Send every window to its frame. Windows glide there unless the change is tiny, the window
