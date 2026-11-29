@@ -1,8 +1,9 @@
 import XCTest
 
 /// The rule the window manager's tests rest on: nothing in `Sources/iguana/Manager` talks to
-/// macOS itself. It asks `system` and waits with `scheduler`. A call that goes round them
-/// cannot be reached by a test, and in a test it would act on the real desktop.
+/// macOS itself. It asks `system`, waits with `scheduler` and times itself with `tracer`. A
+/// call that goes round them cannot be reached by a test, and in a test it would act on the
+/// real desktop.
 final class ArchitectureTests: XCTestCase {
     /// What only `Sources/iguana/Platform` may say, and what to say instead.
     private static let forbidden: [(pattern: String, instead: String)] = [
@@ -21,6 +22,15 @@ final class ArchitectureTests: XCTestCase {
         ("DispatchQueue", "scheduler.after"),
         ("Date()", "scheduler.now"),
         ("usleep", "scheduler.sleep"),
+        // A stopwatch of its own would be time no test can set and Instruments never sees.
+        ("OSSignposter", "tracer (Tracer)"),
+        ("os_signpost", "tracer (Tracer)"),
+        ("ContinuousClock", "tracer (Tracer)"),
+        ("SuspendingClock", "tracer (Tracer)"),
+        ("DispatchTime", "tracer (Tracer)"),
+        ("mach_absolute_time", "tracer (Tracer)"),
+        ("CACurrentMediaTime", "tracer (Tracer)"),
+        ("systemUptime", "tracer (Tracer)"),
         ("ScreenSnapshot.take", "system.snapshot()"),
         ("DisplayInfo.current", "system.displays()"),
         ("Desktop.all", "system.desktops()"),

@@ -13,6 +13,7 @@ final class Scenario {
     let scheduler: FakeScheduler
     let system: FakeWindowSystem
     let mover: ImmediateMover
+    let tracer = FakeTracer()
     /// A folder of its own for the config file and the saved layouts.
     let folder: URL
     private(set) var wm: WindowManager!
@@ -61,7 +62,7 @@ final class Scenario {
     private func makeManager() -> WindowManager {
         WindowManager(system: system, mover: mover, scheduler: scheduler,
                       store: StateStore(url: stateURL, bootTime: { [unowned self] in bootTime }),
-                      configURL: { [unowned self] in configURL })
+                      configURL: { [unowned self] in configURL }, tracer: tracer)
     }
 
     // MARK: Time

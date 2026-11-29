@@ -12,6 +12,8 @@ final class WindowManager {
     /// windows of other apps, and everything it does to them, goes through here.
     let system: WindowSystem
     let scheduler: Scheduler
+    /// Times the refresh and the commands, for Instruments, the log and `status`.
+    let tracer: Tracer
     let mover: FrameMover
     let store: StateStore
     /// Where the config file is.
@@ -54,10 +56,7 @@ final class WindowManager {
     var slots: [CGWindowID: CGRect] = [:]
     /// What was actually applied (differs from `slots` for a zoomed window).
     var lastFrames: [CGWindowID: CGRect] = [:]
-    var lastVisible = Set<CGWindowID>() {
-        // Only `refresh` sets this, when it has just laid out the desktops being shown.
-        didSet { noteLayout() }
-    }
+    var lastVisible = Set<CGWindowID>()
     /// What the last layout found of the desktops, for the menu bar's pictures of them.
     var desktopMemory = DesktopMemory()
     /// Every window the system had at the last refresh, on any Space.
@@ -110,6 +109,8 @@ final class WindowManager {
     /// will not take the size it was given.
     var placing: [CGWindowID: (asked: CGRect, fit: (CGSize) -> CGRect)] = [:]
     let displayRules: DisplayRules
+    /// How long the refreshes have taken since Iguana started.
+    var refreshTimings = RefreshTimings()
 
     /// A drag of a tiled window by hand began (true) or ended (false). The outline that shows
     /// where the window will land is drawn for as long as it lasts.
@@ -121,10 +122,11 @@ final class WindowManager {
     // MARK: Lifecycle
 
     init(system: WindowSystem = MacWindowSystem(), mover: FrameMover = Animator(), scheduler: Scheduler = MainQueueScheduler(),
-         store: StateStore = .standard, configURL: @escaping () -> URL = { Iguana.configURL }) {
+         store: StateStore = .standard, configURL: @escaping () -> URL = { Iguana.configURL }, tracer: Tracer = SignpostTracer()) {
         self.system = system
         self.mover = mover
         self.scheduler = scheduler
+        self.tracer = tracer
         self.store = store
         self.configURL = configURL
         tracker = AppTracker(system: system, scheduler: scheduler)
@@ -234,39 +236,56 @@ final class WindowManager {
     func refresh() {
         refreshPending = false
         guard started, system.isTrusted else { return }
+        // Each `trace.stage` begins a stage, which lasts until the next one or the end.
+        let trace = RefreshTrace(tracer)
+        defer { if let line = refreshTimings.record(trace.end()) { Log.write(line) } }
 
         let pids = allDirty ? Array(apps.keys) : Array(dirtyApps)
         allDirty = false
         dirtyApps.removeAll()
+        trace.stage("enumerate")
+        trace.apps = pids.count
         for pid in pids { if let state = apps[pid] { enumerate(state) } }
+        trace.stage("rules")
         // On the display it opened on, before a rule can send it to another desktop.
         applyPlacementRules()
         // Before the layout, so a window that a rule sends away never takes a tile here first.
         applyDesktopRules()
         applyDisplayRules()
 
+        trace.stage("snapshot")
         let snap = system.snapshot()
+        trace.stage("prune")
         prune(existing: snap.all)
         lastExisting = snap.all
         lookAtDisplays()
         noteDesktops()
+        trace.stage("focus")
         updateFocus(snap)
 
         guard !paused else {
+            trace.stage("onChange")
             onChange?()
             return
         }
 
+        trace.stage("layout")
         let (frames, newSlots) = layoutAll(snap)
+        trace.windows = frames.count
         // A desktop whose windows have all gone has nothing left to undo.
         for (key, tree) in trees where tree.isEmpty { history.forget(key: key) }
+        trace.stage("apply")
         apply(frames, snap, animated: !instantNext)
         instantNext = false
         slots = newSlots
         lastFrames = frames
         lastVisible = Set(frames.keys)
+        // What the menu bar draws of a desktop that is not on screen is remembered from here.
+        noteLayout()
+        trace.stage("stack")
         orderStack(snap)
         scheduleSave()
+        trace.stage("onChange")
         onChange?()
     }
 

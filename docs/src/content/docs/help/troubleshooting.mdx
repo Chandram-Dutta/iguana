@@ -252,6 +252,78 @@ rule: this macOS can only take a window to another desktop by going there with i
 The last line means the system's window-management bridge is missing. A rule never takes you
 to another desktop, so without the bridge it leaves the window where it opened.
 
+## Iguana is slow to react
+
+Iguana times its own work, so you can see where the time goes before anything is changed.
+Each pass of looking at the windows and putting them in their tiles is a refresh, and a
+refresh has nine stages.
+
+<Steps>
+
+1. **Ask `status`.**
+
+   ```sh
+   iguana status
+   ```
+
+   ```text
+   refresh: 1,204 so far; median 6.2 ms, 95% under 19 ms, slowest 212 ms (enumerate)
+   ```
+
+   The line covers every refresh since Iguana started. The name in brackets is the stage that
+   took the longest in the slowest refresh.
+   [`iguana status --json`](/reference/commands/#status) adds all the time each stage has
+   taken.
+
+2. **Read the log.** A refresh that takes 50 ms or more writes a line to
+   `~/Library/Logs/Iguana.log`:
+
+   ```text
+   slow refresh: 84 ms (enumerate 51, onChange 14, snapshot 12; 3 apps, 9 windows)
+   ```
+
+   It names the three stages that took the most, in milliseconds, then how many apps were
+   asked for their windows and how many windows were placed. There is at most one such line
+   in five seconds. When refreshes were left out, the next line ends with how many, for
+   example `; 7 more since the last line`. The line never holds the title of a window.
+
+3. **Record it in Instruments,** for the whole picture. Instruments comes with Xcode.
+
+   1. Open Instruments: in Xcode, choose Xcode > Open Developer Tool > Instruments.
+   2. Choose the **Logging** template.
+   3. At the top left, click the name of the target and choose Iguana from the processes
+      that are running. It may be listed as `iguana`.
+   4. Press the red record button. Do what feels slow a few times. Press stop.
+   5. Open the **os_signpost** track and find the subsystem `xyz.onlychan.iguana`. Its
+      category `refresh` has a row for the whole refresh and one for each stage. Its category
+      `command` has a row for each command, such as `focus` or `move`.
+   6. Select a row. The list at the bottom shows every interval with its duration, and its
+      summary shows the count, the average and the longest.
+
+   The same recording from Terminal, without choosing anything:
+
+   ```sh
+   xcrun xctrace record --template Logging --attach "$(pgrep -x iguana)" --time-limit 30s --output ~/Desktop/iguana.trace
+   open ~/Desktop/iguana.trace
+   ```
+
+</Steps>
+
+| Stage | What Iguana does in it |
+| --- | --- |
+| `enumerate` | Asks each app that changed for its windows. |
+| `rules` | Applies your rules to the windows that are new. |
+| `snapshot` | Asks the window server which windows are on screen, and where. |
+| `prune` | Forgets the windows that have closed, and reads the displays. |
+| `focus` | Finds the window that has the focus. |
+| `layout` | Computes a frame for every tiled window. |
+| `apply` | Hands the frames that changed to the part that moves windows. |
+| `stack` | Puts the windows of each stack in order. |
+| `onChange` | Tells the rest of Iguana: the menu bar item, hooks, subscribers and the focus ring. |
+
+A refresh is timed on the main thread. Moving the windows afterwards, which each app does at
+its own pace, is not part of it. Nor is saving the layout a second later.
+
 ## Animation looks choppy
 
 Heavy apps redraw slowly while they are being resized. Shorten

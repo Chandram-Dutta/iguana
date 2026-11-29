@@ -21,6 +21,9 @@ extension WindowManager {
     /// - Parameters: what the app shell knows and the window manager does not, for `status`.
     func jsonReport(_ command: Command, shortcuts: Report.Shortcuts, tourShowing: Bool, lastShortcut: Report.LastShortcut?,
                     update: Report.Update? = nil) -> String {
+        // A status bar asks for these every second, and they do not go through `run`.
+        let interval = tracer.begin(command.name, .command)
+        defer { tracer.end(interval) }
         let facts = facts(fresh: true)
         // Like its text, `status` answers before the permission is granted, so that the app can
         // always be inspected.
@@ -33,7 +36,7 @@ extension WindowManager {
                 windows: Report.WindowCounts(tiled: facts.tiled.count, known: facts.windows.count, apps: facts.apps.count),
                 stageManager: Report.StageManager(on: system.stageManager.isOn, reserved: Double(strip)),
                 displays: displayReports, shortcuts: shortcuts, tourShowing: tourShowing, lastShortcut: lastShortcut,
-                update: update, mode: mode == Config.defaultMode ? nil : mode))
+                update: update, mode: mode == Config.defaultMode ? nil : mode, refreshTiming: refreshTimings.summary))
         }
         guard system.isTrusted else {
             return "error: Iguana needs Accessibility permission (System Settings > Privacy & Security > Accessibility)"

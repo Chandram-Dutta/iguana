@@ -8,6 +8,8 @@ extension WindowManager {
     /// `window` is the one a request named with `--window`. The command acts on it as it would
     /// on the focused window, and the focus stays where it is. Nil means the focused window.
     func run(_ command: Command, window: CGWindowID? = nil) -> String {
+        let interval = tracer.begin(command.name, .command)
+        defer { tracer.end(interval) }
         // A stack that will not come into order is left alone until the user does something
         // (`orderStack`). A command is the user doing something, unless it only asks how things
         // are: a status bar asks every second, and would have the stack raised for ever.

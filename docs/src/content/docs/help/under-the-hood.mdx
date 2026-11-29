@@ -200,6 +200,11 @@ anywhere.
   [`[hooks]`](/reference/configuration/#hooks) are the only other programs Iguana starts.
   They are started off the main thread and never waited for, one run of each at a time. What
   they are told travels in environment variables and is never written into the command.
+- **Iguana times itself.** Every pass over the windows is timed stage by stage. The numbers
+  are in [`iguana status`](/reference/commands/#status), a pass of 50 ms or more is written to
+  the log, and Instruments shows each stage as a signpost of the subsystem
+  `xyz.onlychan.iguana`. See
+  [Iguana is slow to react](/help/troubleshooting/#iguana-is-slow-to-react).
 
 ## Related
 

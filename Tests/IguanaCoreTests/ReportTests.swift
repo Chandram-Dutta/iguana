@@ -44,7 +44,14 @@ final class ReportTests: XCTestCase {
         stageManager: Report.StageManager(on: false, reserved: 0),
         displays: [Report.Display(name: builtIn, number: 1, desktop: 1, desktopCount: 3, main: true)],
         shortcuts: Report.Shortcuts(active: 40, warnings: []), tourShowing: false,
-        lastShortcut: Report.LastShortcut(keys: "option-l", secondsAgo: 4, reply: "ok"))
+        lastShortcut: Report.LastShortcut(keys: "option-l", secondsAgo: 4, reply: "ok"),
+        refreshTiming: Report.RefreshTiming(count: 1204, medianMs: 6.2, p95Ms: 18.7, slowestMs: 212.3, slowestStage: "enumerate", stages: [
+            Report.StageTotal(name: "enumerate", totalMs: 4310.5), Report.StageTotal(name: "snapshot", totalMs: 1620.3),
+            Report.StageTotal(name: "layout", totalMs: 1105.8), Report.StageTotal(name: "onChange", totalMs: 980.2),
+            Report.StageTotal(name: "apply", totalMs: 912.6), Report.StageTotal(name: "focus", totalMs: 410.9),
+            Report.StageTotal(name: "prune", totalMs: 205.4), Report.StageTotal(name: "rules", totalMs: 96.1),
+            Report.StageTotal(name: "stack", totalMs: 40.7),
+        ]))
 
     func testWindowsDocument() {
         XCTAssertEqual(Report.encode(Self.windows), """
@@ -223,6 +230,51 @@ final class ReportTests: XCTestCase {
           "mode" : null,
           "paused" : false,
           "permission" : true,
+          "refreshTiming" : {
+            "count" : 1204,
+            "medianMs" : 6.2,
+            "p95Ms" : 18.7,
+            "slowestMs" : 212.3,
+            "slowestStage" : "enumerate",
+            "stages" : [
+              {
+                "name" : "enumerate",
+                "totalMs" : 4310.5
+              },
+              {
+                "name" : "snapshot",
+                "totalMs" : 1620.3
+              },
+              {
+                "name" : "layout",
+                "totalMs" : 1105.8
+              },
+              {
+                "name" : "onChange",
+                "totalMs" : 980.2
+              },
+              {
+                "name" : "apply",
+                "totalMs" : 912.6
+              },
+              {
+                "name" : "focus",
+                "totalMs" : 410.9
+              },
+              {
+                "name" : "prune",
+                "totalMs" : 205.4
+              },
+              {
+                "name" : "rules",
+                "totalMs" : 96.1
+              },
+              {
+                "name" : "stack",
+                "totalMs" : 40.7
+              }
+            ]
+          },
           "shortcuts" : {
             "active" : 40,
             "warnings" : [
@@ -271,6 +323,22 @@ final class ReportTests: XCTestCase {
         var status = Self.status
         status.lastShortcut = nil
         XCTAssertTrue(try object(Report.encode(status))["lastShortcut"] is NSNull)
+    }
+
+    /// The timings came after scripts had begun to read `status --json`. Until there is
+    /// something to say the document is the one they have always been given.
+    func testTheRefreshTimingIsLeftOutUntilThereIsOne() throws {
+        var status = Self.status
+        status.refreshTiming = nil
+        let text = Report.encode(status)
+        XCTAssertNil(try object(text)["refreshTiming"], "the key is not there, not even as null")
+        XCTAssertEqual(try JSONDecoder().decode(Report.Status.self, from: Data(text.utf8)), status, "and a document without it still reads")
+
+        // A refresh that had no stages has no biggest stage, and says so with null.
+        status.refreshTiming = Report.RefreshTiming(count: 1, medianMs: 2, p95Ms: 2, slowestMs: 2, slowestStage: nil, stages: [])
+        let timing = try XCTUnwrap(try object(Report.encode(status))["refreshTiming"] as? [String: Any])
+        XCTAssertEqual(Set(timing.keys), ["count", "medianMs", "p95Ms", "slowestMs", "slowestStage", "stages"])
+        XCTAssertTrue(timing["slowestStage"] is NSNull)
     }
 
     func testDocumentsReadBackAsWhatWasWritten() throws {

@@ -286,6 +286,41 @@ public enum Report {
         }
     }
 
+    /// All the time one stage of the refresh has taken since Iguana started.
+    public struct StageTotal: Codable, Equatable {
+        public var name: String
+        public var totalMs: Double
+
+        public init(name: String, totalMs: Double) {
+            self.name = name
+            self.totalMs = totalMs
+        }
+    }
+
+    /// How long the refreshes have taken since Iguana started, in milliseconds. A refresh is
+    /// one pass of looking at the windows and putting them in their tiles.
+    public struct RefreshTiming: Codable, Equatable {
+        public var count: Int
+        /// Half of the refreshes took less than this.
+        public var medianMs: Double
+        /// 95 in 100 took less than this.
+        public var p95Ms: Double
+        public var slowestMs: Double
+        /// The stage that took the longest in the slowest refresh.
+        @Nullable public var slowestStage: String?
+        /// The biggest first.
+        public var stages: [StageTotal]
+
+        public init(count: Int, medianMs: Double, p95Ms: Double, slowestMs: Double, slowestStage: String?, stages: [StageTotal]) {
+            self.count = count
+            self.medianMs = medianMs
+            self.p95Ms = p95Ms
+            self.slowestMs = slowestMs
+            self.slowestStage = slowestStage
+            self.stages = stages
+        }
+    }
+
     public struct Status: Codable, Equatable {
         public var version: String
         /// Whether Iguana has the Accessibility permission.
@@ -309,10 +344,13 @@ public enum Report {
         @Nullable public var update: Update?
         /// The `[mode.NAME]` whose shortcuts are on, `null` while those of `[bindings]` are.
         @Nullable public var mode: String?
+        /// Left out until there has been a refresh: before tiling starts there is nothing to say.
+        public var refreshTiming: RefreshTiming?
 
         public init(version: String, permission: Bool, paused: Bool, configPath: String, configExists: Bool,
                     configWarnings: [String], windows: WindowCounts, stageManager: StageManager, displays: [Display],
-                    shortcuts: Shortcuts, tourShowing: Bool, lastShortcut: LastShortcut?, update: Update? = nil, mode: String? = nil) {
+                    shortcuts: Shortcuts, tourShowing: Bool, lastShortcut: LastShortcut?, update: Update? = nil, mode: String? = nil,
+                    refreshTiming: RefreshTiming? = nil) {
             self.version = version
             self.permission = permission
             self.paused = paused
@@ -327,6 +365,7 @@ public enum Report {
             self.lastShortcut = lastShortcut
             self.update = update
             self.mode = mode
+            self.refreshTiming = refreshTiming
         }
     }
 }

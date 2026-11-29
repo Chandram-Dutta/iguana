@@ -36,16 +36,20 @@ final class ReportScenarioTests: NamedWindowsTestCase {
     // MARK: status
 
     func testStatusSaysWhatIguanaIsDoing() {
+        // On this Mac a look at the window server takes 4 ms and the layout 2 ms.
+        mac.tracer.costs = ["snapshot": 4, "layout": 2]
         open("Safari", "Docs")
         open("Notes", "Todo")
         let zsh = open("Terminal", "zsh")
         mac.system.minimise(zsh)
         mac.settle()
 
+        // How many refreshes those windows took is not this test's business.
         XCTAssertEqual(mac.run("status"), """
         Iguana \(Iguana.version): tiling
         config: built-in defaults
         windows: 2 tiled on screen, 3 known, 3 apps watched
+        refresh: \(mac.wm.refreshTimings.count) so far; median 6.0 ms, 95% under 6.0 ms, slowest 6.0 ms (snapshot)
         stage manager: off
         Display 1, Built-in Display: showing desktop 1 of 1; this display has 1 desktop(s)
         """)
@@ -73,6 +77,7 @@ final class ReportScenarioTests: NamedWindowsTestCase {
         config: \(mac.configURL.path)
           warning: unknown key 'wibble' in [gaps]
         windows: 0 tiled on screen, 0 known, 0 apps watched
+        refresh: \(mac.wm.refreshTimings.count) so far; median 0.0 ms, 95% under 0.0 ms, slowest 0.0 ms (enumerate)
         stage manager: off
         Display 1, Built-in Display: showing desktop 1 of 1; this display has 1 desktop(s)
         mode: resize
@@ -345,6 +350,13 @@ final class ReportScenarioTests: NamedWindowsTestCase {
         XCTAssertTrue(status.tourShowing)
         XCTAssertEqual(status.lastShortcut, last)
         XCTAssertEqual(status.update, Report.Update(version: "9.9.9", url: "https://example.com/9.9.9"))
+        // Nothing takes any time on this Mac until a test says so (`RefreshTraceScenarioTests`).
+        let timing = try XCTUnwrap(status.refreshTiming)
+        XCTAssertEqual(timing.count, mac.wm.refreshTimings.count)
+        XCTAssertGreaterThan(timing.count, 5)
+        XCTAssertEqual([timing.medianMs, timing.p95Ms, timing.slowestMs], [0, 0, 0])
+        XCTAssertEqual(timing.stages.map(\.name), ["enumerate", "rules", "snapshot", "prune", "focus", "layout", "apply", "stack", "onChange"])
+        XCTAssertTrue(mac.run("status").contains("\n\(timing.line)\n"), "the text says the same")
 
         // The same Mac with a config file, a mode on, Stage Manager on and tiling paused.
         mac.writeConfig("[gaps]\nwibble = 3\n\n[mode.resize]\nh = \"resize shrink width\"\n")

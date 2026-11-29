@@ -762,7 +762,7 @@ change nothing and reply `error: tiling is paused`:
 - [`apply-rules`](#apply-rules).
 
 In a [chain](#chains) that reply ends the chain, as any error does. **Balance Windows** in the
-menu bar item's menu is `balance`, so it does nothing during a pause either.
+menu bar item's menu is `balance`, so the menu leaves it out during a pause.
 
 Every other command works as usual:
 
@@ -1204,13 +1204,15 @@ status --json
 ```
 
 Shows whether Iguana is tiling, which config file is in use and any problems with it, how
-many windows and apps it is watching, the state of Stage Manager, what each display is
-showing, how many shortcuts are active, and the last shortcut it received with its answer.
+many windows and apps it is watching, how long its work has taken, the state of Stage
+Manager, what each display is showing, how many shortcuts are active, and the last shortcut
+it received with its answer.
 
 ```text
 Iguana 0.4.0: tiling
 config: /Users/you/.config/iguana/iguana.toml
 windows: 3 tiled on screen, 7 known, 5 apps watched
+refresh: 1,204 so far; median 6.2 ms, 95% under 19 ms, slowest 212 ms (enumerate)
 stage manager: off
 Display 1, Built-in Retina Display: showing desktop 1 of 3; this display has 3 desktop(s)
 shortcuts: 50 active
@@ -1221,6 +1223,13 @@ Config problems and shortcuts that could not be registered appear as indented `w
 lines. While a [mode](#mode) is on, a `mode:` line above the `shortcuts:` line names it. While
 the welcome tour is on screen, a `welcome tour:` line above the `last shortcut:` line says so.
 Before the permission is granted, `status` says that Iguana is waiting for it.
+
+A refresh is one pass of looking at the windows and putting them in their tiles. The
+`refresh:` line counts the refreshes since Iguana started and says how long they took. Half
+took less than the median. The name in brackets is the stage that took the longest in the
+slowest one. The times are counted in steps, so the median and the 95% figure can say up to
+a tenth more than was the case. The line is not there before the first refresh.
+[Troubleshooting](/help/troubleshooting/#iguana-is-slow-to-react) names the stages.
 
 When Iguana knows of a newer version of itself, one more line at the end says so:
 
@@ -1266,6 +1275,51 @@ With `--json`:
   "mode" : null,
   "paused" : false,
   "permission" : true,
+  "refreshTiming" : {
+    "count" : 1204,
+    "medianMs" : 6.2,
+    "p95Ms" : 18.7,
+    "slowestMs" : 212.3,
+    "slowestStage" : "enumerate",
+    "stages" : [
+      {
+        "name" : "enumerate",
+        "totalMs" : 4310.5
+      },
+      {
+        "name" : "snapshot",
+        "totalMs" : 1620.3
+      },
+      {
+        "name" : "layout",
+        "totalMs" : 1105.8
+      },
+      {
+        "name" : "onChange",
+        "totalMs" : 980.2
+      },
+      {
+        "name" : "apply",
+        "totalMs" : 912.6
+      },
+      {
+        "name" : "focus",
+        "totalMs" : 410.9
+      },
+      {
+        "name" : "prune",
+        "totalMs" : 205.4
+      },
+      {
+        "name" : "rules",
+        "totalMs" : 96.1
+      },
+      {
+        "name" : "stack",
+        "totalMs" : 40.7
+      }
+    ]
+  },
   "shortcuts" : {
     "active" : 40,
     "warnings" : [
@@ -1302,6 +1356,7 @@ With `--json`:
 | `mode` | The [mode](#mode) whose shortcuts are on, for example `"resize"`. `null` while those of `[bindings]` are. |
 | `tourShowing` | `true` while the welcome tour is on screen. |
 | `lastShortcut` | The last shortcut received: its `keys`, how many `secondsAgo`, and the `reply` it got. `null` when none has been received since Iguana started. |
+| `refreshTiming` | How long the refreshes have taken since Iguana started, in milliseconds. `count` is how many there were. Half took less than `medianMs` and 95 in 100 less than `p95Ms`. `slowestMs` is the slowest, and `slowestStage` the stage that took the longest in it. `stages` lists every stage with `totalMs`, all the time it has taken, the biggest first. The key is left out until there has been a refresh. |
 | `update` | A newer version of Iguana: its `version`, for example `"0.4.1"`, and the `url` of its page. While Iguana is installing it, `installing` is there too: `"downloading"`, `"checking"`, `"installing"` or `"restarting"`. If the last install of it stopped, `installStopped` says why. `null` when no newer version is known: there is none, Iguana has not looked yet, or [`updates.check`](/reference/configuration/#check) is `false`. |
 
 ### `subscribe`

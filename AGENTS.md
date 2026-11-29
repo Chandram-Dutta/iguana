@@ -34,6 +34,8 @@ A tiling window manager for macOS. Swift package; no Xcode project needed.
 - `Manager/` never calls Accessibility, the window server, `NSWorkspace` or `DispatchQueue`
   itself. It asks `system` (a `WindowSystem`) and waits with `scheduler` (a `Scheduler`). A
   call that goes round them cannot be tested and will write to the real desktop in a test.
+- It times itself with `tracer` (a `Tracer`), never with a clock of its own. Each stage of a
+  refresh is a signpost, a slow refresh writes one line to the log, and `status` has the totals.
 - The rest of the app reads the window manager through `facts()` and
   `WindowManager+Shell.swift`. It does not change the manager's state.
 

@@ -65,6 +65,7 @@ extension WindowManager {
         lines.append("config: \(FileManager.default.fileExists(atPath: configURL().path) ? configURL().path : "built-in defaults")")
         lines.append(contentsOf: configWarnings.map { "  warning: \($0)" })
         lines.append("windows: \(lastFrames.count) tiled on screen, \(windows.count) known, \(apps.count) apps watched")
+        if let timing = refreshTimings.summary { lines.append(timing.line) }
         let strip = system.stageManager.reservedWidth(config)
         lines.append("stage manager: \(system.stageManager.isOn ? "on" : "off")\(strip > 0 ? ", leaving \(Int(strip)) pt for the strip" : "")")
         lines.append(listSpaces())
