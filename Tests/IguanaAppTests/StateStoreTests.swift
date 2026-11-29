@@ -54,6 +54,24 @@ final class StateStoreTests: XCTestCase {
         XCTAssertNil(later.windows)
     }
 
+    func testWhatARestoreStillWaitsForComesBackTheSame() throws {
+        var state = example()
+        let safari = try XCTUnwrap(state.windows?["41"])
+        let music = try XCTUnwrap(state.windows?["44"])
+        state.pending = PendingRestore(until: 1_700_000_180,
+                                       layouts: ["space-1|display-1": .init(layout: state.trees["space-1|display-1"]!, windows: ["41": safari], back: ["7": 42])],
+                                       floating: [music], tiled: [], apps: ["com.apple.Safari": 1, "com.apple.Notes": 1, "com.apple.Music": 1], seen: [7])
+        store().save(state)
+        let back = try XCTUnwrap(store().load())
+        XCTAssertEqual(back.pending, state.pending)
+        XCTAssertEqual(back.trees, state.trees)
+
+        // Once nothing is waited for, the file says nothing of it.
+        store().save(example())
+        XCTAssertNil(try XCTUnwrap(store().load()).pending)
+        XCTAssertFalse(try String(contentsOf: store().url, encoding: .utf8).contains("pending"))
+    }
+
     func testWithNoFileNothingIsSaved() {
         XCTAssertNil(store().load())
         XCTAssertFalse(FileManager.default.fileExists(atPath: store().url.path), "looking does not make a file")

@@ -13,7 +13,9 @@ extension WindowManager {
         for (key, d) in saved.windows ?? [:] { if let id = CGWindowID(key) { described[id] = d } }
         guard saved.boot == store.bootTime() else {
             // Every window comes back with a new id. The layouts wait for windows that look like theirs.
-            restore = RestoreSession(trees: saved.trees, floating: saved.floating, tiled: saved.tiled ?? [], windows: described, from: scheduler.now)
+            // A restore that was still going on when the Mac went down again is taken up with it.
+            restore = RestoreSession(trees: saved.trees, floating: saved.floating, tiled: saved.tiled ?? [], windows: described,
+                                     pending: saved.pending, from: scheduler.now)
             if !restore.waiting.isEmpty {
                 Log.write("restore: the Mac has restarted; for \(Int(RestoreSession.gracePeriod / 60)) minutes, windows that come back take their places in \(restore.waiting.count) saved layout(s)")
             }
@@ -25,6 +27,14 @@ extension WindowManager {
         restoredTiled = Set(saved.tiled ?? [])
         for (key, size) in saved.minSizes ?? [:] where size.count == 2 {
             if let id = CGWindowID(key) { restoredMinSizes[id] = CGSize(width: size[0], height: size[1]) }
+        }
+        // Iguana quit while windows were still coming back after a restart of the Mac. The
+        // layouts above are as the user last had them; the windows still to come are added to them.
+        guard let pending = saved.pending else { return }
+        restore = RestoreSession(resuming: pending, at: scheduler.now)
+        let left = restore.timeLeft(at: scheduler.now)
+        if left > 0 {
+            Log.write("restore: Iguana has started again while windows were still coming back; for \(Int(left.rounded(.up))) more second(s), they take their places in \(restore.waiting.count) saved layout(s)")
         }
     }
 
@@ -68,7 +78,8 @@ extension WindowManager {
         }
         savedWindows = described
         store.save(SavedState(boot: store.bootTime(), trees: snapshots, floating: floating, tiled: tiled, minSizes: mins,
-                              windows: Dictionary(uniqueKeysWithValues: described.map { ("\($0.key)", $0.value) })))
+                              windows: Dictionary(uniqueKeysWithValues: described.map { ("\($0.key)", $0.value) }),
+                              pending: restore.pending(at: scheduler.now, seen: Set(windows.keys))))
     }
 
     // MARK: After a restart of the Mac

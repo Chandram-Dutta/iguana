@@ -372,6 +372,324 @@ final class RestoreScenarioTests: SavedLayoutTestCase {
         XCTAssertLessThan(todo.rect.minY, zsh.rect.minY, "Notes above Terminal, as saved")
     }
 
+    // MARK: Iguana starts again while windows are still coming back
+
+    /// The lines of the log about a restore that is taken up again.
+    var resumed: [String] { mac.logged("Iguana has started again") }
+
+    /// Iguana quits, and saves as it goes. Nothing looks after the windows until `mac.relaunch()`.
+    func quitIguana() {
+        mac.save()
+        mac.wm.started = false
+    }
+
+    func testWindowsStillTakeTheirPlacesWhenIguanaStartsAgainInTheGracePeriod() throws {
+        replaceScenario(Scenario(config: "[[rule]]\napp = \"Calculator\"\nfloat = true\n"))
+        arrangeThree()
+        let sums = open("Calculator", "Sums")
+        XCTAssertEqual(mac.run("float"), "ok: tiled")
+        open("Music", "Player")
+        open("Music", "Equaliser")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        let before = mac.tiles
+        let was = (docs: before.values.min { $0.minX < $1.minX }!, sums: before[sums.id]!)
+        XCTAssertEqual(before.count, 5)
+        restartMac()
+
+        // Terminal and the player are back when Iguana quits and starts again: it has updated itself.
+        let zsh = open("Terminal", "zsh")
+        let player = open("Music", "Player")
+        mac.scheduler.advance(by: 20)
+        let left = try XCTUnwrap(saved?.pending).until - mac.scheduler.now.timeIntervalSince1970
+        mac.relaunch()
+        XCTAssertEqual(mac.tiles.keys.sorted(), [zsh.id, player.id].sorted(), "the windows that were back are where they were")
+        XCTAssertEqual(resumed, ["restore: Iguana has started again while windows were still coming back; for \(Int(left.rounded(.up))) more second(s), they take their places in 1 saved layout(s)"])
+        XCTAssertLessThan(left, RestoreSession.gracePeriod - 20)
+        XCTAssertGreaterThan(left, RestoreSession.gracePeriod - 30)
+
+        // The others come back afterwards, and are known all the same.
+        let place = CGRect(x: 700, y: 400, width: 420, height: 300)
+        let equaliser = open("Music", "Equaliser", frame: place)
+        XCTAssertNil(mac.tiles[equaliser.id], "the window floated by hand floats again")
+        XCTAssertEqual(equaliser.rect, place)
+        let todo = open("Notes", "Todo")
+        XCTAssertEqual(todo.rect.minX, zsh.rect.minX, accuracy: 1, "Notes above Terminal, as saved")
+        XCTAssertEqual(todo.rect.maxY + 8, zsh.rect.minY, accuracy: 1)
+        let tape = open("Calculator", "Tape")
+        let again = open("Calculator", "Sums")
+        XCTAssertNil(mac.tiles[tape.id], "the rule floats the calculator")
+        XCTAssertNotNil(mac.tiles[again.id], "but not the window that was tiled by hand")
+        XCTAssertNotNil(saved?.pending, "Safari is still waited for")
+        let docs = open("Safari", "Docs")
+        XCTAssertFrame(docs.rect, was.docs, "on the left, as wide as it was made")
+        XCTAssertFrame(again.rect, was.sums)
+        XCTAssertEqual(Set(before.values.map { "\($0)" }), Set(mac.tiles.values.map { "\($0)" }), "every tile is where it was before the restart")
+        XCTAssertEqual(restored.last, "restore: desktop 1 has 5 window(s) back in its saved layout, which is complete")
+        XCTAssertEqual(saved?.floating, [equaliser.id])
+        XCTAssertEqual(saved?.tiled, [again.id])
+        XCTAssertNil(saved?.pending, "nothing is waited for any more")
+    }
+
+    func testTheFileSaysWhatIsStillWaitedForAndNoLongerThanThat() throws {
+        func text() throws -> String { try String(contentsOf: mac.stateURL, encoding: .utf8) }
+        arrangeThree()
+        let player = open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        let old = try XCTUnwrap(saved)
+        XCTAssertFalse(try text().contains("pending"), "no restart of the Mac, nothing waited for")
+        let down = mac.scheduler.now
+        restartMac()
+
+        let zsh = open("Terminal", "zsh")
+        let pending = try XCTUnwrap(saved?.pending)
+        XCTAssertEqual(pending.until, down.addingTimeInterval(RestoreSession.gracePeriod).timeIntervalSince1970, "three minutes from when tiling started")
+        let layout = try XCTUnwrap(pending.layouts[key()])
+        XCTAssertEqual(pending.layouts.count, 1)
+        XCTAssertEqual(layout.layout, old.trees[key()], "the layout from before the restart")
+        XCTAssertEqual(layout.windows.values.compactMap(\.app).sorted(), ["Notes", "Safari"], "what the windows that are not back were")
+        XCTAssertEqual(layout.windows, old.windows?.filter { layout.windows[$0.key] != nil })
+        XCTAssertEqual(layout.back.keys.sorted(), ["\(zsh.id)"], "and the place Terminal took")
+        XCTAssertEqual(layout.back["\(zsh.id)"].flatMap { old.windows?["\($0)"]?.app }, "Terminal")
+        XCTAssertEqual(pending.floating, [old.windows?["\(player.id)"]], "the window floated by hand is waited for too")
+        XCTAssertEqual(pending.tiled, [])
+        XCTAssertEqual(pending.apps, ["com.example.safari": 1, "com.example.notes": 1, "com.example.terminal": 1, "com.example.music": 1])
+        XCTAssertEqual(pending.seen, [zsh.id])
+        XCTAssertEqual(savedLayout(), [zsh.id], "beside the layout as it is now")
+
+        // With everything back the file is as it always was.
+        open("Notes", "Todo")
+        open("Safari", "Docs")
+        XCTAssertNotNil(saved?.pending, "the layout is whole, and Music is still to come")
+        open("Music", "Player")
+        XCTAssertNil(saved?.pending)
+        XCTAssertFalse(try text().contains("pending"))
+        mac.relaunch()
+        XCTAssertEqual(resumed, [], "and Iguana starts again as on any other day")
+    }
+
+    func testIguanaCanStartAgainMoreThanOnceInTheGracePeriod() {
+        let before = arrangeThree()
+        open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        restartMac()
+
+        let zsh = open("Terminal", "zsh")
+        mac.relaunch()
+        let todo = open("Notes", "Todo")
+        XCTAssertLessThan(todo.rect.minY, zsh.rect.minY, "Notes above Terminal, as saved")
+        mac.relaunch()
+        XCTAssertEqual(resumed.count, 2)
+
+        let docs = open("Safari", "Docs", frame: CGRect(x: 600, y: 300, width: 500, height: 300))
+        XCTAssertFrame(docs.rect, before.docs)
+        XCTAssertFrame(todo.rect, before.todo)
+        XCTAssertFrame(zsh.rect, before.zsh)
+        let place = CGRect(x: 700, y: 400, width: 420, height: 300)
+        let player = open("Music", "Another song", frame: place)
+        XCTAssertEqual(player.rect, place, "the only window of an app that had one floats again")
+        XCTAssertEqual(mac.tiles.count, 3)
+        XCTAssertNil(saved?.pending)
+    }
+
+    func testAWindowThatComesBackWhileIguanaIsNotRunningTakesItsPlaceToo() {
+        let before = arrangeThree()
+        open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        restartMac()
+        let zsh = open("Terminal", "zsh")
+
+        // The new Iguana takes a while to start. Notes and Music do not wait for it.
+        quitIguana()
+        let place = CGRect(x: 700, y: 400, width: 420, height: 300)
+        let todo = open("Notes", "Todo", frame: CGRect(x: 300, y: 200, width: 500, height: 300))
+        let player = open("Music", "Player", frame: place)
+        mac.scheduler.advance(by: 30)
+        XCTAssertEqual(todo.rect, CGRect(x: 300, y: 200, width: 500, height: 300), "nothing tiles in the meantime")
+        mac.relaunch()
+
+        XCTAssertEqual(todo.rect.minX, zsh.rect.minX, accuracy: 1, "Notes above Terminal, as saved")
+        XCTAssertLessThan(todo.rect.minY, zsh.rect.minY)
+        XCTAssertEqual(player.rect, place)
+        XCTAssertEqual(saved?.floating, [player.id])
+        let docs = open("Safari", "Docs")
+        XCTAssertFrame(docs.rect, before.docs)
+        XCTAssertFrame(todo.rect, before.todo)
+        XCTAssertFrame(zsh.rect, before.zsh)
+    }
+
+    func testStartingIguanaAgainDoesNotMakeTheGracePeriodLonger() {
+        arrangeThree()
+        open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        let down = mac.scheduler.now
+        restartMac()
+        let zsh = open("Terminal", "zsh")
+
+        // Iguana starts again two minutes in. A window still takes its place a little later.
+        mac.scheduler.advance(by: 120)
+        mac.relaunch()
+        mac.scheduler.advance(by: 40)
+        let todo = open("Notes", "Todo")
+        XCTAssertLessThan(todo.rect.minY, zsh.rect.minY, "Notes above Terminal, as saved")
+        XCTAssertLessThan(mac.scheduler.now.timeIntervalSince(down), RestoreSession.gracePeriod)
+        XCTAssertEqual(restored.count, 2)
+
+        // Three minutes after the Mac restarted it is over, though Iguana has run for one.
+        mac.scheduler.advance(by: 20)
+        XCTAssertGreaterThan(mac.scheduler.now.timeIntervalSince(down), RestoreSession.gracePeriod)
+        let docs = open("Safari", "Docs")
+        let player = open("Music", "Player")
+        XCTAssertEqual(restored.count, 2, "nothing more is restored")
+        XCTAssertGreaterThan(docs.rect.minX, zsh.rect.minX, "Safari is a new window, not on the left")
+        XCTAssertNotNil(mac.tiles[player.id], "and the window that floated is tiled like any new window")
+        XCTAssertNil(saved?.pending, "the file no longer says what was waited for")
+
+        // Starting again now restores nothing and moves nothing.
+        let tiles = mac.tiles
+        mac.relaunch()
+        XCTAssertEqual(mac.tiles, tiles)
+        XCTAssertEqual(resumed.count, 1)
+    }
+
+    func testIguanaStartedAfterTheGracePeriodRestoresNothing() {
+        arrangeThree()
+        open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        restartMac()
+        let zsh = open("Terminal", "zsh")
+
+        // Iguana quits in the grace period and is not started again until it is long over.
+        quitIguana()
+        XCTAssertNotNil(saved?.pending, "the file still says what was waited for")
+        mac.scheduler.advance(by: 600)
+        mac.relaunch()
+        XCTAssertEqual(resumed, [], "too late: nothing is taken up again")
+        XCTAssertEqual(mac.tiles.keys.sorted(), [zsh.id])
+
+        let todo = open("Notes", "Todo")
+        let player = open("Music", "Player")
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertEqual(todo.rect.minY, zsh.rect.minY, accuracy: 1, "Notes opens beside Terminal, not above it")
+        XCTAssertNotNil(mac.tiles[player.id])
+        XCTAssertNil(saved?.pending, "and the file is rid of it")
+    }
+
+    func testADesktopTheUserRearrangedStaysAsItIsWhenIguanaStartsAgain() {
+        let display = mac.system.displayList[0]
+        let second = mac.system.addDesktop(to: display)
+        let before = arrangeThree()
+        mac.system.showDesktop(2)
+        mac.settle()
+        open("Preview", "Scan")
+        open("Mail", "Inbox")
+        XCTAssertEqual(mac.run("move left"), "ok")
+        mac.system.showDesktop(1)
+        mac.settle()
+        restartMac()
+
+        let zsh = open("Terminal", "zsh")
+        let todo = open("Notes", "Todo")
+        let scan = open("Preview", "Scan", on: second)
+        XCTAssertLessThan(todo.rect.minY, zsh.rect.minY, "Notes above Terminal, as saved")
+
+        // The user puts Terminal on top, and then Iguana starts again.
+        XCTAssertEqual(mac.run("move down"), "ok")
+        XCTAssertEqual(saved?.pending?.layouts.keys.sorted(), [key(second)], "only the other desktop is still waited for")
+        mac.relaunch()
+        XCTAssertLessThan(zsh.rect.minY, todo.rect.minY, "what the user did is kept")
+
+        let docs = open("Safari", "Docs")
+        XCTAssertEqual(restored.count, 2, "nothing more is restored here")
+        XCTAssertNotEqual(docs.rect.minX, before.docs.minX, "Safari opens as a new window, not on the left")
+        XCTAssertLessThan(zsh.rect.minY, todo.rect.minY, "and the user's order stands")
+
+        // The desktop that was left alone still takes its layout back.
+        let inbox = open("Mail", "Inbox", on: second)
+        mac.system.showDesktop(2)
+        mac.settle()
+        XCTAssertEqual(mac.tiledInReadingOrder, [inbox.id, scan.id], "Mail on the left, where it was moved")
+        XCTAssertEqual(restored.last, "restore: desktop 2 has 2 window(s) back in its saved layout, which is complete")
+    }
+
+    func testAWindowThatWasBackAlreadyDoesNotFloatBecauseIguanaStartedAgain() {
+        open("Safari", "Docs")
+        open("Music", "Player")
+        open("Music", "Radio: one song")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        restartMac()
+
+        // Music is back with a window that is not known by its title, so it is tiled. Then
+        // it takes the title of the window that floated.
+        let player = open("Music", "Player")
+        let other = open("Music", "Loading…")
+        XCTAssertEqual(mac.tiles.count, 2)
+        other.title = "Radio: one song"
+        mac.relaunch()
+        XCTAssertEqual(mac.tiles.keys.sorted(), [player.id, other.id], "it stays as it was: to the last Iguana it was a tiled window")
+        XCTAssertEqual(saved?.floating, [])
+
+        // The window that is new to both still floats.
+        let place = CGRect(x: 700, y: 400, width: 420, height: 300)
+        let radio = open("Music", "Radio: one song", frame: place)
+        XCTAssertEqual(radio.rect, place)
+        XCTAssertEqual(saved?.floating, [radio.id])
+    }
+
+    func testAFileThatDoesNotSayWhatIsWaitedForRestoresNothingOnTheSameBoot() throws {
+        arrangeThree()
+        restartMac()
+        let zsh = open("Terminal", "zsh")
+
+        // The file as Iguana 0.4.0 leaves it in the grace period: the layouts as they are, and no more.
+        var file = try XCTUnwrap(saved)
+        XCTAssertNotNil(file.pending)
+        file.pending = nil
+        relaunch(finding: file)
+        XCTAssertEqual(resumed, [])
+        XCTAssertEqual(mac.tiles.keys.sorted(), [zsh.id], "the layout in the file is used as it is")
+        let todo = open("Notes", "Todo")
+        XCTAssertEqual(todo.rect.minY, zsh.rect.minY, accuracy: 1, "Notes opens beside Terminal, as a new window")
+        XCTAssertEqual(restored.count, 1)
+        XCTAssertNil(saved?.pending)
+    }
+
+    // MARK: The Mac restarts again while windows are still coming back
+
+    func testASecondRestartOfTheMacStillBringsTheWholeLayoutBack() {
+        let before = arrangeThree()
+        open("Music", "Player")
+        XCTAssertEqual(mac.run("float"), "ok: floating")
+        restartMac()
+
+        // Terminal is back, and a window that was not there before, when the Mac goes down again.
+        open("Terminal", "zsh")
+        open("Preview", "Scan")
+        XCTAssertEqual(mac.tiles.count, 2)
+        restartMac()
+        XCTAssertEqual(mac.logged("the Mac has restarted").count, 2)
+        XCTAssertEqual(resumed, [], "a new restore, with three minutes of its own")
+
+        let docs = open("Safari", "Docs", frame: CGRect(x: 600, y: 300, width: 500, height: 300))
+        let zsh = open("Terminal", "zsh", frame: CGRect(x: 100, y: 100, width: 500, height: 300))
+        let todo = open("Notes", "Todo", frame: CGRect(x: 300, y: 200, width: 500, height: 300))
+        XCTAssertFrame(docs.rect, before.docs, "on the left, as wide as it was made before the first restart")
+        XCTAssertFrame(todo.rect, before.todo)
+        XCTAssertFrame(zsh.rect, before.zsh)
+        XCTAssertEqual(restored.last, "restore: desktop 1 has 3 window(s) back in its saved layout, which is complete")
+
+        // The window that floated never came back in between, and is still known.
+        let place = CGRect(x: 700, y: 400, width: 420, height: 300)
+        let player = open("Music", "Player", frame: place)
+        XCTAssertEqual(player.rect, place)
+        XCTAssertEqual(saved?.floating, [player.id])
+
+        // The window that was new after the first restart is a new window again.
+        let scan = open("Preview", "Scan")
+        XCTAssertNotNil(mac.tiles[scan.id])
+        XCTAssertEqual(mac.tiles.count, 4)
+        XCTAssertNil(saved?.pending)
+    }
+
     // MARK: The grace period
 
     func testWindowsThatComeBackAfterTheGracePeriodAreNewWindows() {

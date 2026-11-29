@@ -16,6 +16,9 @@ struct SavedState: Codable {
     /// What each window in `trees`, `floating` and `tiled` is, so that it can be known again
     /// after a restart of the Mac, when it has a new id.
     var windows: [String: WindowDescriptor]?
+    /// What a restore after a restart of the Mac still waits for, so that Iguana can quit and
+    /// start again in the middle of one and go on with it. Only there while one is going on.
+    var pending: PendingRestore?
 }
 
 /// Reads and writes the saved layouts.

@@ -117,6 +117,55 @@ public enum Restore {
     }
 }
 
+/// What a restore still waits for, as it is kept in the file of saved layouts for as long as
+/// the grace period runs. Iguana can quit and start again in that time, to update itself for
+/// one. The layouts it saves as it goes hold only the windows that are back, so without this
+/// the places of the others would be forgotten.
+public struct PendingRestore: Codable, Equatable {
+    /// One desktop's saved layout, and how far it has got.
+    public struct Layout: Codable, Equatable {
+        /// The layout as it was before the restart of the Mac, under the ids its windows had then.
+        public var layout: NodeSnapshot
+        /// What each window that is not back yet was, by its id in `layout`.
+        public var windows: [String: WindowDescriptor]
+        /// The windows that are back, by the id each has now, and the id in `layout` it took.
+        /// They keep their places when the layout is built again for a window that comes later.
+        public var back: [String: WindowID]
+
+        public init(layout: NodeSnapshot, windows: [String: WindowDescriptor], back: [String: WindowID]) {
+            self.layout = layout
+            self.windows = windows
+            self.back = back
+        }
+    }
+
+    /// When the grace period ends, in seconds since 1970. It is a time of day and not a time
+    /// left, so that starting again does not make the wait any longer.
+    public var until: Double
+    /// The desktops whose layout still waits for windows, by tree key. A desktop the user has
+    /// rearranged is not here, and so stays as the user left it.
+    public var layouts: [String: Layout]
+    /// The windows floated by hand that are not back yet.
+    public var floating: [WindowDescriptor]
+    /// The windows tiled by hand that are not back yet.
+    public var tiled: [WindowDescriptor]
+    /// How many windows of each app were saved before the restart, by bundle id. The windows
+    /// that are back are no longer listed above, so they cannot be counted from there.
+    public var apps: [String: Int]
+    /// The windows that were open when this was written. Each has had its turn at floating or
+    /// tiling again, and does not get another because Iguana started again.
+    public var seen: [WindowID]
+
+    public init(until: Double, layouts: [String: Layout], floating: [WindowDescriptor], tiled: [WindowDescriptor], apps: [String: Int], seen: [WindowID]) {
+        self.until = until
+        self.layouts = layouts
+        self.floating = floating
+        self.tiled = tiled
+        self.apps = apps
+        self.seen = seen
+    }
+}
+
 /// The layouts saved before a restart of the Mac, waiting for their windows to come back.
 ///
 /// Apps reopen their windows over the first minutes after login, each with a new id. Each time
@@ -128,7 +177,8 @@ public struct RestoreSession {
 
     private struct Template {
         let layout: NodeSnapshot
-        let leaves: [WindowID: WindowDescriptor]
+        /// The saved windows that are not back yet.
+        var waiting: [WindowID: WindowDescriptor]
         /// The windows that have taken a place, and the saved window each one is.
         var matched: [WindowID: WindowID] = [:]
     }
@@ -139,6 +189,8 @@ public struct RestoreSession {
     private var tiled: [WindowDescriptor] = []
     /// How many windows of each app were saved, by bundle id.
     private var savedAppWindows: [String: Int] = [:]
+    /// Windows an earlier run of Iguana had seen before this one went on with its restore.
+    private var seen = Set<WindowID>()
     private let deadline: Date
 
     /// Nothing to restore.
@@ -150,17 +202,78 @@ public struct RestoreSession {
     /// - floating: the windows that were floated by hand.
     /// - tiled: the windows that were tiled by hand.
     /// - windows: what each saved window was.
+    /// - pending: what the restore before this one still waited for, when the Mac restarted
+    ///   again before it was over.
     /// - start: when tiling starts; the grace period runs from here.
-    public init(trees: [String: NodeSnapshot], floating: [WindowID], tiled: [WindowID] = [], windows: [WindowID: WindowDescriptor], from start: Date) {
+    public init(trees: [String: NodeSnapshot], floating: [WindowID], tiled: [WindowID] = [], windows: [WindowID: WindowDescriptor],
+                pending: PendingRestore? = nil, from start: Date) {
         for (key, layout) in trees {
             var leaves: [WindowID: WindowDescriptor] = [:]
             for id in Tree(snapshot: layout).windows { if let d = windows[id], d.bundleID != nil { leaves[id] = d } }
-            if !leaves.isEmpty { templates[key] = Template(layout: layout, leaves: leaves) }
+            if !leaves.isEmpty { templates[key] = Template(layout: layout, waiting: leaves) }
         }
         self.floating = floating.compactMap { windows[$0] }.filter { $0.bundleID != nil }
         self.tiled = tiled.compactMap { windows[$0] }.filter { $0.bundleID != nil }
         for app in windows.values.compactMap(\.bundleID) { savedAppWindows[app, default: 0] += 1 }
         deadline = start.addingTimeInterval(Self.gracePeriod)
+        guard let pending else { return }
+        // The layout that was saved for such a desktop holds only the windows that were back.
+        // The layout it was on its way to is waited for in its place, whole: by the windows that
+        // had come back as they were last seen, and by the others as they were before.
+        for (key, kept) in pending.layouts {
+            var leaves = Self.byID(kept.windows).filter { $0.value.bundleID != nil }
+            let there = Set(trees[key].map { Tree(snapshot: $0).windows } ?? [])
+            for (now, saved) in Self.byID(kept.back) where there.contains(now) {
+                if let d = windows[now], d.bundleID != nil { leaves[saved] = d }
+            }
+            if !leaves.isEmpty { templates[key] = Template(layout: kept.layout, waiting: leaves) }
+        }
+        self.floating += pending.floating.filter { $0.bundleID != nil }
+        self.tiled += pending.tiled.filter { $0.bundleID != nil }
+        // A window tiled by hand that is in a layout too is counted twice. An app is only ever
+        // asked whether it had a single window, and one that had only this window has no
+        // window floated by hand to guess at.
+        let late = pending.layouts.values.flatMap(\.windows.values) + pending.floating + pending.tiled
+        for app in late.compactMap(\.bundleID) { savedAppWindows[app, default: 0] += 1 }
+    }
+
+    /// Go on with the restore an earlier run of Iguana was in the middle of, on the same boot.
+    /// The grace period still ends when it would have, and never later than one whole period
+    /// from now, whatever has happened to the clock.
+    public init(resuming pending: PendingRestore, at now: Date) {
+        for (key, kept) in pending.layouts {
+            let waiting = Self.byID(kept.windows).filter { $0.value.bundleID != nil }
+            if !waiting.isEmpty { templates[key] = Template(layout: kept.layout, waiting: waiting, matched: Self.byID(kept.back)) }
+        }
+        floating = pending.floating
+        tiled = pending.tiled
+        savedAppWindows = pending.apps
+        seen = Set(pending.seen)
+        deadline = min(Date(timeIntervalSince1970: pending.until), now.addingTimeInterval(Self.gracePeriod))
+    }
+
+    /// A dictionary in the file has text for keys. An entry whose key is not a window id is dropped.
+    private static func byID<Value>(_ kept: [String: Value]) -> [WindowID: Value] {
+        var result: [WindowID: Value] = [:]
+        for (key, value) in kept { if let id = WindowID(key) { result[id] = value } }
+        return result
+    }
+
+    /// What is still waited for, to keep in the file of saved layouts. Nil once nothing is.
+    /// - windows: every window Iguana knows of now.
+    public mutating func pending(at now: Date, seen windows: Set<WindowID>) -> PendingRestore? {
+        expire(at: now)
+        guard !templates.isEmpty || !floating.isEmpty || !tiled.isEmpty else { return nil }
+        func text<Value>(_ d: [WindowID: Value]) -> [String: Value] { Dictionary(uniqueKeysWithValues: d.map { ("\($0.key)", $0.value) }) }
+        return PendingRestore(until: deadline.timeIntervalSince1970,
+                              layouts: templates.mapValues { PendingRestore.Layout(layout: $0.layout, windows: text($0.waiting), back: text($0.matched)) },
+                              floating: floating, tiled: tiled, apps: savedAppWindows, seen: seen.union(windows).sorted())
+    }
+
+    /// How long windows that come back are still known, in seconds. Nothing when nothing is waited for.
+    public mutating func timeLeft(at now: Date) -> TimeInterval {
+        expire(at: now)
+        return templates.isEmpty && floating.isEmpty && tiled.isEmpty ? 0 : deadline.timeIntervalSince(now)
     }
 
     /// The desktops whose layout is still waiting for windows.
@@ -179,8 +292,7 @@ public struct RestoreSession {
     public mutating func apps(waitingOn key: String, at now: Date) -> Set<String> {
         expire(at: now)
         guard let t = templates[key] else { return [] }
-        let free = Set(t.leaves.keys).subtracting(t.matched.values)
-        return Set(free.compactMap { t.leaves[$0]?.bundleID })
+        return Set(t.waiting.values.compactMap(\.bundleID))
     }
 
     /// Look at a desktop that is being shown. When one of its windows takes a place in the
@@ -193,11 +305,11 @@ public struct RestoreSession {
         expire(at: now)
         guard var t = templates[key] else { return nil }
         let elsewhere = Set(templates.values.flatMap(\.matched.keys))
-        let free = t.leaves.filter { !t.matched.values.contains($0.key) }
-        let new = Restore.match(windows.filter { !elsewhere.contains($0.key) }, to: free)
+        let new = Restore.match(windows.filter { !elsewhere.contains($0.key) }, to: t.waiting)
         guard !new.isEmpty else { return nil }
         t.matched.merge(new) { old, _ in old }
-        templates[key] = t.matched.count == t.leaves.count ? nil : t
+        for saved in new.values { t.waiting[saved] = nil }
+        templates[key] = t.waiting.isEmpty ? nil : t
         return Restore.tree(from: t.layout, matched: t.matched.filter { windows[$0.key] != nil || kept.contains($0.key) })
     }
 
@@ -217,7 +329,7 @@ public struct RestoreSession {
     /// windows that were floated by hand before the restart, so that they float again.
     public mutating func refloat(_ windows: [WindowID: WindowDescriptor], appWindows: [String: Int], at now: Date) -> [WindowID] {
         expire(at: now)
-        let taken = Restore.floating(windows, appWindows: appWindows, savedAppWindows: savedAppWindows, saved: floating)
+        let taken = Restore.floating(windows.filter { !seen.contains($0.key) }, appWindows: appWindows, savedAppWindows: savedAppWindows, saved: floating)
         let used = Set(taken.values)
         floating = floating.indices.filter { !used.contains($0) }.map { floating[$0] }
         return taken.keys.sorted()
@@ -235,7 +347,7 @@ public struct RestoreSession {
     /// many windows the app had.
     public mutating func retile(_ windows: [WindowID: WindowDescriptor], at now: Date) -> [WindowID] {
         expire(at: now)
-        let taken = Restore.sameTitle(windows, saved: tiled)
+        let taken = Restore.sameTitle(windows.filter { !seen.contains($0.key) }, saved: tiled)
         let used = Set(taken.values)
         tiled = tiled.indices.filter { !used.contains($0) }.map { tiled[$0] }
         return taken.keys.sorted()

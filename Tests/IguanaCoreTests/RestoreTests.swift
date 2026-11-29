@@ -336,4 +336,249 @@ final class RestoreTests: XCTestCase {
         var other = session(["d1": split(.horizontal, 1, win(10))], tiled: [10], windows)
         XCTAssertEqual(other.retile([1: window("com.apple.calculator", "Sums", .zero)], at: late), [], "without asking first, too")
     }
+
+    // MARK: Iguana starts again in the middle of a restore
+
+    /// Safari on the left, two Terminal windows one above the other on the right.
+    var threeWindows: (layout: NodeSnapshot, windows: Seen) {
+        (split(.horizontal, 1, win(10, 2), split(.vertical, 1, win(11), win(12))),
+         [10: window("com.apple.Safari", "Docs", left), 11: window("com.apple.Terminal", "zsh", right),
+          12: window("com.apple.Terminal", "zsh", right.offsetBy(dx: 0, dy: 300))])
+    }
+
+    func testWhatIsStillWaitedForIsKeptForTheNextRunOfIguana() throws {
+        let (layout, windows) = threeWindows
+        var s = session(["d1": layout], windows)
+        XCTAssertNotNil(s.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [], at: start))
+
+        let pending = try XCTUnwrap(s.pending(at: start.addingTimeInterval(20), seen: [2, 7]))
+        XCTAssertEqual(pending.until, start.addingTimeInterval(RestoreSession.gracePeriod).timeIntervalSince1970, "when the grace period ends, not how long is left")
+        XCTAssertEqual(pending.layouts, ["d1": .init(layout: layout, windows: ["10": windows[10]!, "12": windows[12]!], back: ["2": 11])],
+                       "the whole layout, the windows that are not back, and which place the one that is back took")
+        XCTAssertEqual(pending.floating, [])
+        XCTAssertEqual(pending.tiled, [])
+        XCTAssertEqual(pending.apps, ["com.apple.Safari": 1, "com.apple.Terminal": 2])
+        XCTAssertEqual(pending.seen, [2, 7])
+
+        // It goes into the file and comes out of it the same.
+        let data = try JSONEncoder().encode(pending)
+        XCTAssertEqual(try JSONDecoder().decode(PendingRestore.self, from: data), pending)
+    }
+
+    func testARestoreGoesOnWhereItWasLeft() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout], windows)
+        XCTAssertEqual(first.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [], at: start)?.snapshot, split(.horizontal, 1, win(2)))
+        let pending = try XCTUnwrap(first.pending(at: start.addingTimeInterval(20), seen: [2]))
+
+        // Iguana quits and starts again half a minute into the grace period.
+        let again = start.addingTimeInterval(30)
+        var s = RestoreSession(resuming: pending, at: again)
+        XCTAssertEqual(s.waiting, ["d1"])
+        XCTAssertEqual(s.apps(waitingOn: "d1", at: again), ["com.apple.Safari", "com.apple.Terminal"])
+        XCTAssertEqual(s.timeLeft(at: again), RestoreSession.gracePeriod - 30)
+
+        // The window that had its place is not taken for the other Terminal window.
+        XCTAssertNil(s.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [2], at: again))
+        let second = s.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right), 3: window("com.apple.Safari", "Docs", .zero)], kept: [2], at: again)
+        XCTAssertEqual(second?.snapshot, split(.horizontal, 1, win(3, 2), win(2)), "Safari on the left at its share, beside the window that was back before")
+        let third = s.rebuild("d1", windows: [4: window("com.apple.Terminal", "zsh", .zero)], kept: [2, 3], at: again)
+        XCTAssertEqual(third?.snapshot, split(.horizontal, 1, win(3, 2), split(.vertical, 1, win(2), win(4))), "the layout as it was saved")
+        XCTAssertEqual(s.waiting, [])
+        XCTAssertNil(s.pending(at: again, seen: [2, 3, 4]), "every window is back: nothing is kept any more")
+        XCTAssertEqual(s.timeLeft(at: again), 0)
+    }
+
+    func testAWindowThatWasBackAndHasGoneLeavesAGapInTheNextRunToo() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout], windows)
+        XCTAssertNotNil(first.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [], at: start))
+        var s = RestoreSession(resuming: try XCTUnwrap(first.pending(at: start, seen: [2])), at: start)
+        // Window 2 closed while Iguana was away.
+        XCTAssertEqual(s.rebuild("d1", windows: [3: window("com.apple.Safari", "Docs", .zero)], kept: [], at: start)?.snapshot, split(.horizontal, 1, win(3, 2)))
+    }
+
+    func testADesktopTheUserRearrangedIsNotKept() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout, "d2": split(.horizontal, 1, win(10))], windows)
+        XCTAssertNotNil(first.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [], at: start))
+        first.stop("d1")
+        let pending = try XCTUnwrap(first.pending(at: start, seen: [2]))
+        XCTAssertEqual(Array(pending.layouts.keys), ["d2"], "only the desktop that was left alone")
+
+        var s = RestoreSession(resuming: pending, at: start)
+        XCTAssertEqual(s.waiting, ["d2"])
+        XCTAssertNil(s.rebuild("d1", windows: [3: window("com.apple.Safari", "Docs", .zero)], kept: [2], at: start), "what the user did there stands")
+        XCTAssertNotNil(s.rebuild("d2", windows: [3: window("com.apple.Safari", "Docs", .zero)], kept: [], at: start))
+
+        // With every desktop rearranged and no window floated or tiled by hand, nothing is kept.
+        var other = session(["d1": layout], windows)
+        other.stop("d1")
+        XCTAssertNil(other.pending(at: start, seen: []))
+        XCTAssertEqual(other.timeLeft(at: start), 0)
+    }
+
+    func testStartingAgainDoesNotMakeTheGracePeriodLonger() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout], floating: [12], tiled: [11], windows)
+        let end = start.addingTimeInterval(RestoreSession.gracePeriod)
+        let pending = try XCTUnwrap(first.pending(at: start.addingTimeInterval(100), seen: []))
+
+        // Started again twice: the end is where it was.
+        var second = RestoreSession(resuming: pending, at: start.addingTimeInterval(100))
+        let later = try XCTUnwrap(second.pending(at: start.addingTimeInterval(150), seen: []))
+        XCTAssertEqual(later.until, pending.until)
+        var s = RestoreSession(resuming: later, at: start.addingTimeInterval(150))
+        XCTAssertEqual(s.timeLeft(at: start.addingTimeInterval(150)), 30)
+        XCTAssertTrue(s.mayFloat("com.apple.Terminal", at: end))
+        XCTAssertNotNil(s.pending(at: end, seen: []))
+
+        let late = end.addingTimeInterval(1)
+        XCTAssertNil(s.pending(at: late, seen: []), "past the end nothing is kept")
+        XCTAssertEqual(s.waiting, [])
+        XCTAssertEqual(s.timeLeft(at: late), 0)
+
+        // Started again after the end, on a file that still says what was waited for.
+        var over = RestoreSession(resuming: pending, at: late)
+        XCTAssertEqual(over.timeLeft(at: late), 0)
+        XCTAssertNil(over.rebuild("d1", windows: [3: window("com.apple.Safari", "Docs", .zero)], kept: [], at: late))
+        XCTAssertFalse(over.mayFloat("com.apple.Terminal", at: late))
+        XCTAssertFalse(over.mayTile("com.apple.Terminal", at: late))
+        XCTAssertNil(first.pending(at: late, seen: []), "and the session that began it keeps nothing either")
+    }
+
+    func testAClockThatWasSetBackDoesNotKeepARestoreGoing() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout], windows)
+        let pending = try XCTUnwrap(first.pending(at: start, seen: []))
+        // The clock now says a day earlier than when the Mac restarted.
+        let earlier = start.addingTimeInterval(-86_400)
+        var s = RestoreSession(resuming: pending, at: earlier)
+        XCTAssertEqual(s.timeLeft(at: earlier), RestoreSession.gracePeriod, "one grace period from now at the most")
+        XCTAssertEqual(s.apps(waitingOn: "d1", at: earlier.addingTimeInterval(RestoreSession.gracePeriod + 1)), [])
+    }
+
+    func testWindowsFloatedAndTiledByHandAreStillKnownInTheNextRun() throws {
+        // Music had the player in a layout and the equaliser floating, Notes one window, floating.
+        // A rule floats the calculator, and one of its windows was tiled by hand.
+        let windows: Seen = [10: window("com.apple.Music", "Player", left), 11: window("com.apple.Music", "Equaliser", right),
+                             12: window("com.apple.Notes", "Ideas", right), 13: window("com.apple.calculator", "Sums", right),
+                             14: window("com.apple.Mail", "Inbox", left)]
+        var first = session(["d1": split(.horizontal, 1, win(10), win(13))], floating: [11, 12, 14], tiled: [13], windows)
+        XCTAssertEqual(first.refloat([1: window("com.apple.Mail", "Inbox", .zero)], appWindows: ["com.apple.Mail": 1], at: start), [1])
+        let pending = try XCTUnwrap(first.pending(at: start, seen: [1]))
+        XCTAssertEqual(pending.floating, [windows[11]!, windows[12]!], "the window that floats again already is not waited for")
+        XCTAssertEqual(pending.tiled, [windows[13]!])
+        XCTAssertEqual(pending.apps, ["com.apple.Music": 2, "com.apple.Notes": 1, "com.apple.calculator": 1, "com.apple.Mail": 1])
+
+        var s = RestoreSession(resuming: pending, at: start)
+        XCTAssertFalse(s.mayFloat("com.apple.Mail", at: start))
+        XCTAssertTrue(s.mayFloat("com.apple.Music", at: start))
+        XCTAssertEqual(s.refloat([2: window("com.apple.Music", "Player", .zero)], appWindows: ["com.apple.Music": 1], at: start), [],
+                       "Music had two windows: its first one back is not taken for the equaliser")
+        XCTAssertEqual(s.refloat([3: window("com.apple.Music", "Equaliser", .zero)], appWindows: ["com.apple.Music": 2], at: start), [3])
+        XCTAssertEqual(s.refloat([4: window("com.apple.Notes", "Recipes", .zero)], appWindows: ["com.apple.Notes": 1], at: start), [4],
+                       "the only window of an app that had one, as counted before the restart")
+        XCTAssertTrue(s.mayTile("com.apple.calculator", at: start))
+        XCTAssertEqual(s.retile([5: window("com.apple.calculator", "Sums", .zero)], at: start), [5])
+        XCTAssertEqual(try XCTUnwrap(s.pending(at: start, seen: [2, 3, 4, 5])).floating, [])
+    }
+
+    func testAWindowThatWasThereBeforeIguanaStartedAgainDoesNotGetAnotherTurn() throws {
+        // Two windows of Notes with the same title were floating.
+        let windows: Seen = [10: window("com.apple.Notes", "Ideas", left), 11: window("com.apple.Notes", "Ideas", right),
+                             12: window("com.apple.calculator", "Sums", right), 13: window("com.apple.calculator", "Sums", left)]
+        var first = session([:], floating: [10, 11], tiled: [12, 13], windows)
+        XCTAssertEqual(first.refloat([1: window("com.apple.Notes", "Ideas", .zero)], appWindows: ["com.apple.Notes": 1], at: start), [1])
+        XCTAssertEqual(first.retile([2: window("com.apple.calculator", "Sums", .zero)], at: start), [2])
+        // A window that had another title when it came back, and was left tiled.
+        XCTAssertEqual(first.refloat([3: window("com.apple.Notes", "Loading…", .zero)], appWindows: ["com.apple.Notes": 2], at: start), [])
+
+        // To the Iguana that starts again every window is new. The ones the last run knew are passed over.
+        let pending = try XCTUnwrap(first.pending(at: start, seen: [1, 2, 3]))
+        var s = RestoreSession(resuming: pending, at: start)
+        let notes: Seen = [1: window("com.apple.Notes", "Ideas", .zero), 3: window("com.apple.Notes", "Ideas", .zero)]
+        XCTAssertEqual(s.refloat(notes, appWindows: ["com.apple.Notes": 2], at: start), [], "neither takes the place of the window that is not back")
+        XCTAssertEqual(s.retile([2: window("com.apple.calculator", "Sums", .zero)], at: start), [])
+        // The run after this one passes over the windows of both.
+        XCTAssertEqual(s.pending(at: start, seen: [3, 6])?.seen, [1, 2, 3, 6])
+        XCTAssertEqual(s.refloat(notes.merging([4: window("com.apple.Notes", "Ideas", .zero)]) { a, _ in a }, appWindows: ["com.apple.Notes": 3], at: start), [4])
+        XCTAssertEqual(s.retile([2: window("com.apple.calculator", "Sums", .zero), 5: window("com.apple.calculator", "Sums", .zero)], at: start), [5])
+
+        XCTAssertNil(s.pending(at: start, seen: [1, 2, 3, 4, 5]), "every window floated or tiled by hand is back")
+    }
+
+    func testASessionWithNothingSavedKeepsNothing() {
+        var none = RestoreSession()
+        XCTAssertNil(none.pending(at: start, seen: [1]))
+        XCTAssertEqual(none.timeLeft(at: start), 0)
+        var plain = session(["d1": split(.horizontal, 1, win(10))], [:])
+        XCTAssertNil(plain.pending(at: start, seen: []), "a layout whose windows were not described waits for nothing")
+    }
+
+    func testWhatCannotBeReadInTheFileIsPassedOver() {
+        let (layout, windows) = threeWindows
+        let odd = PendingRestore(until: start.addingTimeInterval(60).timeIntervalSince1970,
+                                 layouts: ["d1": .init(layout: layout, windows: ["10": windows[10]!, "ten": windows[11]!, "12": window(nil, "No app", left)], back: ["two": 11, "2": 11]),
+                                           "d2": .init(layout: layout, windows: [:], back: ["5": 10])],
+                                 floating: [], tiled: [], apps: [:], seen: [])
+        var s = RestoreSession(resuming: odd, at: start)
+        XCTAssertEqual(s.waiting, ["d1"], "a layout that waits for no window is over")
+        XCTAssertEqual(s.apps(waitingOn: "d1", at: start), ["com.apple.Safari"])
+        XCTAssertEqual(s.rebuild("d1", windows: [3: window("com.apple.Safari", "Docs", .zero)], kept: [2], at: start)?.snapshot,
+                       split(.horizontal, 1, win(3, 2), win(2)))
+    }
+
+    // MARK: The Mac restarts again in the middle of a restore
+
+    func testASecondRestartWaitsForTheWholeLayoutAgain() throws {
+        let (layout, windows) = threeWindows
+        let music = window("com.apple.Music", "Equaliser", left), sums = window("com.apple.calculator", "Sums", left)
+        var first = session(["d1": layout, "d2": split(.horizontal, 1, win(10), win(20))], floating: [30], tiled: [31],
+                            windows.merging([20: window("com.apple.Notes", "Todo", left), 30: music, 31: sums]) { a, _ in a })
+        // One Terminal window is back, and so is Notes on the other desktop, beside a window that is new.
+        XCTAssertNotNil(first.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right)], kept: [], at: start))
+        XCTAssertNotNil(first.rebuild("d2", windows: [5: window("com.apple.Notes", "Todo", left)], kept: [], at: start))
+        let pending = try XCTUnwrap(first.pending(at: start, seen: [2, 5, 6]))
+
+        // What Iguana saved then: the layouts with the windows that were back, under the ids they had.
+        let moved = window("com.apple.Terminal", "zsh — moved", left)
+        let saved: Seen = [2: moved, 5: window("com.apple.Notes", "Todo", left), 6: window("com.apple.Preview", "Scan", right)]
+        let restart = start.addingTimeInterval(3600)
+        var s = RestoreSession(trees: ["d1": split(.horizontal, 1, win(2)), "d2": split(.horizontal, 1, win(5), win(6)), "d3": split(.horizontal, 1, win(6))],
+                               floating: [], windows: saved, pending: pending, from: restart)
+        XCTAssertEqual(s.waiting, ["d1", "d2", "d3"])
+        XCTAssertEqual(s.timeLeft(at: restart), RestoreSession.gracePeriod, "a grace period of its own")
+        XCTAssertEqual(s.apps(waitingOn: "d1", at: restart), ["com.apple.Safari", "com.apple.Terminal"])
+        XCTAssertEqual(s.apps(waitingOn: "d2", at: restart), ["com.apple.Safari", "com.apple.Notes"], "the layout from before the first restart, without the window that was new")
+        XCTAssertEqual(s.apps(waitingOn: "d3", at: restart), ["com.apple.Preview"], "a desktop that was not waiting is restored from what was saved")
+
+        // All three windows come back with new ids, and the layout is whole again.
+        let back: Seen = [40: window("com.apple.Safari", "Docs", .zero), 41: window("com.apple.Terminal", "zsh", right.offsetBy(dx: 0, dy: 300)),
+                          42: window("com.apple.Terminal", "zsh — moved", .zero)]
+        XCTAssertEqual(s.rebuild("d1", windows: back, kept: [], at: restart)?.snapshot, split(.horizontal, 1, win(40, 2), split(.vertical, 1, win(42), win(41))),
+                       "the window that was back is known by what it was when last saved")
+
+        // The windows floated and tiled by hand that never came back are still waited for.
+        XCTAssertEqual(s.refloat([43: window("com.apple.Music", "Now playing", .zero)], appWindows: ["com.apple.Music": 1], at: restart), [43])
+        XCTAssertEqual(s.retile([44: window("com.apple.calculator", "Sums", .zero)], at: restart), [44])
+    }
+
+    func testASecondRestartLeavesOutAWindowThatLeftItsDesktop() throws {
+        let (layout, windows) = threeWindows
+        var first = session(["d1": layout], windows)
+        XCTAssertNotNil(first.rebuild("d1", windows: [2: window("com.apple.Terminal", "zsh", right), 3: window("com.apple.Safari", "Docs", left)], kept: [], at: start))
+        let pending = try XCTUnwrap(first.pending(at: start, seen: [2, 3]))
+
+        // Safari was closed and Terminal carried to another desktop before the Mac went down again.
+        let restart = start.addingTimeInterval(3600)
+        var s = RestoreSession(trees: ["d2": split(.horizontal, 1, win(2))], floating: [], windows: [2: windows[11]!], pending: pending, from: restart)
+        XCTAssertEqual(s.apps(waitingOn: "d1", at: restart), ["com.apple.Terminal"], "only the window that never came back")
+        XCTAssertEqual(s.apps(waitingOn: "d2", at: restart), ["com.apple.Terminal"])
+
+        // A layout in the file that waits for nothing changes nothing.
+        let empty = PendingRestore(until: 0, layouts: ["d2": .init(layout: layout, windows: [:], back: [:])], floating: [], tiled: [], apps: [:], seen: [])
+        var plain = RestoreSession(trees: ["d2": split(.horizontal, 1, win(2))], floating: [], windows: [2: windows[11]!], pending: empty, from: restart)
+        XCTAssertEqual(plain.apps(waitingOn: "d2", at: restart), ["com.apple.Terminal"])
+    }
 }
